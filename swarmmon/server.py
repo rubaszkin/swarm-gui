@@ -10,6 +10,30 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import sessions, tasks
 from .roster import read_roster, read_model_map, set_role_model
 
+
+def cli_models():
+    """Available models per CLI: static aliases for cloud CLIs, live lists for local ones."""
+    out = {
+        'claude': ['sonnet', 'opus', 'haiku'],
+        'agy': ['sonnet', 'opus', 'haiku'],
+        'vibe': (read_model_map().get('available_models') or ['mistral-large-4-0']),
+        'ollama': [],
+        'lms': [],
+    }
+    try:
+        import subprocess
+        r = subprocess.run(['ollama', 'list'], capture_output=True, text=True, timeout=20)
+        out['ollama'] = [l.split()[0] for l in r.stdout.splitlines()[1:] if l.strip()]
+    except Exception:
+        pass
+    try:
+        import subprocess
+        r = subprocess.run(['lms', 'ls'], capture_output=True, text=True, timeout=20)
+        out['lms'] = [p[0] for l in r.stdout.splitlines() if (p := l.split()) and p[0] != 'LLM' and not l.startswith('You have')]
+    except Exception:
+        pass
+    return out
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASE_DIR, 'web')
 
@@ -100,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {'log': tasks.read_log(tid)})
             if path == '/api/health':
                 return self._json(200, {'ok': True})
+            if path == '/api/cli-models':
+                return self._json(200, {'models': cli_models()})
             return self._static(path)
         except Exception as e:
             return self._json(500, {'error': str(e)})
@@ -110,7 +136,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/tasks':
                 body = self._body()
                 t = tasks.add_task(body.get('prompt', ''), body.get('agent'),
-                                   body.get('cli', 'claude'), body.get('model'))
+                                   body.get('cli', 'claude'), body.get('model'),
+                                   clis=body.get('clis'))
+                return self._json(201, {'task': t})
+            if path.startswith('/api/sessions/') and path.endswith('/run'):
+                sid = path.split('/')[3]
+                body = self._body()
+                t = tasks.add_task(body.get('prompt', ''), body.get('agent'),
+                                   body.get('cli', 'claude'), body.get('model'),
+                                   session=sid)
                 return self._json(201, {'task': t})
             if path == '/api/models':
                 body = self._body()

@@ -44,8 +44,17 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
 
 textarea, select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: .5rem .65rem; font: inherit; }
 #task-prompt { width: 100%; resize: vertical; }
-.composer-row { display: flex; gap: .6rem; margin-top: .6rem; }
+.composer-row { display: flex; gap: .6rem; margin-top: .6rem; align-items: center; flex-wrap: wrap; }
 .composer-row select { flex: 1; }
+.cli-picker { display: flex; gap: .7rem; flex-wrap: wrap; flex: 2; }
+.cli-picker label { font-size: .82rem; color: var(--muted); display: flex; align-items: center; gap: .25rem; cursor: pointer; }
+
+.session-list { max-height: 45vh; overflow-y: auto; display: flex; flex-direction: column; gap: .35rem; margin: .6rem 0; }
+.session-row { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: .4rem .6rem; cursor: pointer; font-size: .82rem; }
+.session-row:hover { border-color: var(--accent); }
+.session-row.picked { border-color: var(--accent); background: rgba(240,180,41,.08); }
+.session-row.active { border-left: 3px solid var(--green); }
+#session-prompt { width: 100%; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: .5rem .65rem; font: inherit; resize: vertical; }
 
 /* sessions */
 .sessions { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: .7rem; }

@@ -73,18 +73,34 @@ def get_task(tid):
         return _public(_by_id[tid]) if tid in _by_id else None
 
 
-def add_task(prompt, agent=None, cli='claude', model=None):
+CLIS = ['claude', 'agy', 'vibe', 'ollama', 'lms']
+
+
+def add_task(prompt, agent=None, cli='claude', model=None, clis=None, session=None, batch=None):
+    """Create one task. If `clis` is a list, one task per CLI sharing a batch id."""
+    if clis:
+        batch = batch or uuid.uuid4().hex[:8]
+        out = []
+        for c in clis:
+            out.append(add_task(prompt, agent=agent, cli=c, model=model, session=session, batch=batch))
+        return out
     if not prompt or not prompt.strip():
         raise ValueError('prompt is required')
-    if not model and agent:
+    if cli not in CLIS:
+        raise ValueError(f"unsupported cli: {cli}")
+    if not model and agent and cli == 'vibe':
         from .roster import mistral_for_role
-        model = mistral_for_role(agent) if cli == 'vibe' else None
+        model = mistral_for_role(agent)
+    if not model and cli in ('ollama', 'lms'):
+        model = default_local_model(cli)
     t = {
         'id': uuid.uuid4().hex[:12],
+        'batch': batch,
         'prompt': prompt.strip(),
         'agent': agent,                # swarm role name or None
         'cli': cli,
         'model': model,                # model alias passed as --model (e.g. Mistral via vibe)
+        'session': session,            # claude session id to resume, if any
         'status': 'queued',
         'created_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
         'started_at': None,
@@ -149,24 +165,71 @@ def _role_prompt_file(role):
     return out
 
 
+def default_local_model(cli):
+    """First locally available model for ollama / lms."""
+    try:
+        if cli == 'ollama':
+            out = subprocess.run(['ollama', 'list'], capture_output=True, text=True, timeout=15).stdout
+            for line in out.splitlines()[1:]:
+                name = line.split()[0]
+                if name and not name.startswith('NAME'):
+                    return name
+        if cli == 'lms':
+            out = subprocess.run(['lms', 'ls'], capture_output=True, text=True, timeout=15).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if parts and parts[0] != 'LLM' and not line.startswith('You have'):
+                    return parts[0]
+    except Exception:
+        pass
+    return None
+
+
 def _build_cmd(t):
     prompt = t['prompt']
-    model = ['--model', t['model']] if t.get('model') else []
+    model = t.get('model')
+    resume = t.get('session')
     if t['cli'] == 'claude':
-        # claude reads project agents from .claude/agents/ via --agent
-        role = ['--agent', t['agent']] if t.get('agent') else []
-        return ['claude', '-p', prompt, '--output-format', 'stream-json', *role, *model]
+        args = ['claude', '-p', prompt, '--output-format', 'stream-json']
+        if resume:
+            args += ['-r', resume]
+        if t.get('agent'):
+            args += ['--agent', t['agent']]
+        if model:
+            args += ['--model', model]
+        return args
     if t['cli'] == 'agy':
-        role = ['--agent', t['agent']] if t.get('agent') else []
-        return ['agy', '-p', prompt, '--output-format', 'stream-json', *role, *model]
+        args = ['agy', '-p', prompt, '--output-format', 'stream-json']
+        if resume:
+            args += ['-r', resume]
+        if t.get('agent'):
+            args += ['--agent', t['agent']]
+        if model:
+            args += ['--model', model]
+        return args
     if t['cli'] == 'vibe':
         # vibe agents live in ~/.vibe/agents/*.toml, so pass the role as system prompt;
         # --output-dir makes vibe write export.json with token usage on exit
         out_dir = os.path.join(LOG_DIR, f'{t["id"]}-export')
         args = ['vibe', '-p', prompt, '--output', 'streaming', '--output-dir', out_dir]
+        if resume:
+            args += ['--resume', resume]
         if t.get('agent'):
             args += ['--system-prompt-file', _role_prompt_file(t['agent'])]
-        return args + model
+        if model:
+            args += ['--model', model]
+        return args
+    if t['cli'] == 'ollama':
+        if not model:
+            raise ValueError('ollama requires a model (ollama list)')
+        return ['ollama', 'run', model, prompt, '--verbose']
+    if t['cli'] == 'lms':
+        if not model:
+            raise ValueError('lms requires a model (lms ls)')
+        args = ['lms', 'chat', model, '-p', prompt, '--stats', '-y']
+        if t.get('agent'):
+            args += ['-s', _role_prompt_file(t['agent'])]
+        return args
     raise ValueError(f"unsupported cli: {t['cli']}")
 
 
@@ -216,6 +279,25 @@ def _merge_export_usage(t):
     walk(data)
 
 
+def _parse_local_stats(t, line):
+    """Best-effort token extraction from ollama --verbose / lms --stats output."""
+    import re
+    if t['cli'] == 'ollama':
+        m = re.search(r'prompt eval count:\s*(\d+)', line)
+        if m:
+            t['tokens']['input'] += int(m.group(1))
+        m = re.search(r'eval count:\s*(\d+)', line)
+        if m:
+            t['tokens']['output'] += int(m.group(1))
+    elif t['cli'] == 'lms':
+        m = re.search(r'(?:prompt|input)[^\d]*(\d+)\s*tokens?', line, re.I)
+        if m:
+            t['tokens']['input'] += int(m.group(1))
+        m = re.search(r'(?:completion|output)[^\d]*(\d+)\s*tokens?', line, re.I)
+        if m:
+            t['tokens']['output'] += int(m.group(1))
+
+
 def _run_one(t):
     os.makedirs(LOG_DIR, exist_ok=True)
     log_path = os.path.join(LOG_DIR, f"{t['id']}.log")
@@ -246,6 +328,8 @@ def _run_one(t):
                         _accumulate(t['tokens'], json.loads(s))
                     except json.JSONDecodeError:
                         pass
+                else:
+                    _parse_local_stats(t, s)
                 _emit('task_output', {'id': t['id'], 'line': line[:2000]})
             rc = proc.wait()
             if t['cli'] == 'vibe':

@@ -22,7 +22,8 @@
   <div class="layout">
     <div class="col-stack span8">
       <section class="panel">
-        <h2>Live Claude sessions <span class="hint">(~/.claude/projects)</span> <span id="refresh-info" class="hint"></span></h2>
+        <h2>Running now <span class="hint">(active Claude sessions)</span> <span id="refresh-info" class="hint"></span>
+          <button id="btn-all-sessions" class="btn small">all sessions ▾</button></h2>
         <div id="sessions" class="sessions"></div>
       </section>
 
@@ -31,14 +32,16 @@
         <textarea id="task-prompt" rows="3" placeholder="Task for a swarm role… (Ctrl+Enter to send)"></textarea>
         <div class="composer-row">
           <select id="task-agent"></select>
-          <select id="task-cli">
-            <option value="claude">claude</option>
-            <option value="agy">agy</option>
-            <option value="vibe" selected>vibe (Mistral)</option>
-          </select>
+          <div id="cli-picker" class="cli-picker">
+            <label><input type="checkbox" value="claude" /> claude</label>
+            <label><input type="checkbox" value="agy" /> agy</label>
+            <label><input type="checkbox" value="vibe" checked /> mistral (vibe)</label>
+            <label><input type="checkbox" value="ollama" /> ollama</label>
+            <label><input type="checkbox" value="lms" /> lm studio</label>
+          </div>
         </div>
         <div class="composer-row">
-          <select id="task-model" title="Model alias passed as --model"></select>
+          <select id="task-model" title="Model for the first selected CLI (auto = per-CLI default)"></select>
           <button id="btn-send" class="btn primary">Send</button>
         </div>
       </section>
@@ -73,6 +76,26 @@
       </section>
     </div>
   </div>
+
+  <dialog id="session-dialog">
+    <h2>All sessions <span class="hint">(click one to run a task in it)</span></h2>
+    <div id="session-list" class="session-list"></div>
+    <div id="session-run" hidden>
+      <p class="hint" id="session-run-title"></p>
+      <textarea id="session-prompt" rows="2" placeholder="Prompt to run in this session…"></textarea>
+      <div class="composer-row">
+        <select id="session-cli">
+          <option value="claude">claude (resume -r)</option>
+          <option value="agy">agy (resume -r)</option>
+          <option value="vibe">mistral/vibe (--resume)</option>
+          <option value="ollama">ollama (fresh)</option>
+          <option value="lms">lm studio (fresh)</option>
+        </select>
+        <button id="btn-session-run" class="btn primary">Run in session</button>
+      </div>
+    </div>
+    <form method="dialog"><button class="btn">Close</button></form>
+  </dialog>
 
   <dialog id="log-dialog">
     <h2 id="log-title">Task log</h2>

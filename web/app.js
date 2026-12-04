@@ -16,9 +16,14 @@ const fmtIdle = (s) => (s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}
 // ---------- sessions ----------
 function renderSessions() {
   const el = $('#sessions');
-  if (!state.sessions.length) { el.innerHTML = '<span class="empty">No Claude sessions found yet.</span>'; return; }
+  const active = state.sessions.filter((s) => s.active);
+  $('#btn-all-sessions').textContent = `all sessions (${state.sessions.length}) ▾`;
+  if (!active.length) {
+    el.innerHTML = `<span class="empty">No sessions running right now — ${state.sessions.length} idle. Click “all sessions ▾” to pick one.</span>`;
+    return;
+  }
   el.innerHTML = '';
-  for (const s of state.sessions.slice(0, 24)) {
+  for (const s of active) {
     const card = document.createElement('div');
     card.className = 'session-card' + (s.active ? ' active' : '');
     card.innerHTML = `
@@ -37,9 +42,46 @@ function renderSessions() {
       </div>
       <div class="s-meta">${s.messages} messages · ${s.active ? 'active now' : 'idle ' + fmtIdle(s.idle_for_s)} · ${esc((s.session || '').slice(0, 8))}</div>
       <div class="s-last">${esc(s.last_event || '')}</div>`;
+    card.style.cursor = 'pointer';
+    card.title = 'click to open session picker';
+    card.addEventListener('click', () => openSessionDialog(s.session));
     el.appendChild(card);
   }
 }
+
+// ---------- session picker ----------
+let pickedSession = null;
+function openSessionDialog(preselect) {
+  pickedSession = preselect || null;
+  renderSessionList();
+  $('#session-dialog').showModal();
+}
+function renderSessionList() {
+  const el = $('#session-list');
+  el.innerHTML = '';
+  for (const s of state.sessions) {
+    const row = document.createElement('div');
+    row.className = 'session-row' + (s.session === pickedSession ? ' picked' : '') + (s.active ? ' active' : '');
+    row.innerHTML = `<span class="status-dot ${s.active ? 'status-active' : 'status-idle'}"></span>
+      <b>${esc(s.project.split(/[\\/]/).pop())}</b>
+      <span class="hint">${esc(s.model || '-')} · ${fmtTok(s.total_tokens)} tok · ${s.active ? 'running' : 'idle ' + fmtIdle(s.idle_for_s)}</span>
+      <div class="hint">${esc((s.task || '').slice(0, 90))}</div>`;
+    row.addEventListener('click', () => { pickedSession = s.session; renderSessionList(); });
+    el.appendChild(row);
+  }
+  const s = state.sessions.find((x) => x.session === pickedSession);
+  $('#session-run').hidden = !s;
+  if (s) $('#session-run-title').textContent = `run in ${s.project} · ${s.session.slice(0, 8)}… (${s.model || 'unknown model'})`;
+}
+$('#btn-all-sessions').addEventListener('click', () => openSessionDialog(null));
+$('#btn-session-run').addEventListener('click', async () => {
+  const prompt = $('#session-prompt').value.trim();
+  if (!prompt || !pickedSession) return;
+  try {
+    await api(`/api/sessions/${pickedSession}/run`, { method: 'POST', body: JSON.stringify({ prompt, cli: $('#session-cli').value }) });
+    $('#session-dialog').close();
+  } catch (e) { alert(e.message); }
+});
 
 // ---------- roster ----------
 function mistralModels() {
@@ -97,12 +139,22 @@ function showModelMenu(anchor, role) {
 function closeModelMenu() { if (modelMenu) { modelMenu.remove(); modelMenu = null; } }
 document.addEventListener('click', (e) => { if (modelMenu && !modelMenu.contains(e.target)) closeModelMenu(); });
 
+function checkedClis() {
+  return [...document.querySelectorAll('#cli-picker input:checked')].map((c) => c.value);
+}
+
 function updateModelSelect() {
   const sel = $('#task-model');
+  const clis = checkedClis();
+  const first = clis[0] || 'vibe';
   const role = state.roster.find((r) => r.name === $('#task-agent').value);
-  const suggested = (role && role.mistral) || (state.models && state.models.default && state.models.default.mistral) || 'mistral-medium-3';
-  sel.innerHTML = mistralModels().map((m) => `<option value="${m}" ${m === suggested ? 'selected' : ''}>${m}${m === suggested ? ' (suggested)' : ''}</option>`).join('');
+  let list = (state.cliModels && state.cliModels[first]) || mistralModels();
+  const suggested = first === 'vibe' && role && role.mistral ? role.mistral : (list[0] || '');
+  sel.innerHTML = '<option value="">auto (per-CLI default)</option>' +
+    list.map((m) => `<option value="${m}" ${m === suggested ? 'selected' : ''}>${m}</option>`).join('');
 }
+
+document.querySelectorAll('#cli-picker input').forEach((c) => c.addEventListener('change', updateModelSelect));
 
 // ---------- task board ----------
 function renderTasks() {
@@ -192,7 +244,9 @@ function renderTokens() {
 
 async function refresh() {
   const s = await api('/api/state');
+  const cm = await api('/api/cli-models').catch(() => ({ models: {} }));
   state.sessions = s.sessions; state.roster = s.roster; state.tasks = s.tasks; state.models = s.models; state.project = s.project;
+  state.cliModels = cm.models;
   $('#proj').textContent = s.project;
   const now = new Date();
   $('#refresh-info').textContent = `· auto-refresh 5s · updated ${now.toLocaleTimeString()}`;
@@ -206,7 +260,10 @@ $('#btn-send').addEventListener('click', async () => {
   if (!prompt) return;
   $('#task-prompt').value = '';
   try {
-    await api('/api/tasks', { method: 'POST', body: JSON.stringify({ prompt, agent: $('#task-agent').value || null, cli: $('#task-cli').value, model: $('#task-model').value || null }) });
+    const clis = checkedClis();
+    const body = { prompt, agent: $('#task-agent').value || null, model: $('#task-model').value || null };
+    if (clis.length === 1) body.cli = clis[0]; else body.clis = clis;
+    await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
   } catch (e) { alert(e.message); }
 });
 $('#task-prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('#btn-send').click(); });
