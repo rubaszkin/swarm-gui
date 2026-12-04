@@ -180,6 +180,10 @@ $('#task-model').addEventListener('change', () => { modelTouched = true; });
 
 // ---------- task board ----------
 function renderTasks() {
+  const counts = { queued: 0, running: 0, done: 0, error: 0 };
+  for (const t of state.tasks) if (t.status in counts) counts[t.status]++;
+  $('#live-counts').textContent = `▶ ${counts.running} running · ⏳ ${counts.queued} queued`;
+  $('#live-counts').style.color = counts.running ? 'var(--green)' : 'var(--muted)';
   for (const st of ['queued', 'running', 'done', 'error']) {
     const col = $(`#col-${st}`);
     const list = state.tasks.filter((t) => t.status === st);
@@ -273,7 +277,7 @@ async function refresh() {
 async function doRefresh() {
   const s = await api('/api/state');
   state.sessions = s.sessions; state.roster = s.roster; state.tasks = s.tasks; state.models = s.models; state.project = s.project;
-  $('#proj').textContent = s.project;
+  $('#proj').textContent = `tasks dir: ${s.project}`;
   // cli-models is cached server-side; fetch without blocking the render
   api('/api/cli-models').then((cm) => { state.cliModels = cm.models; updateModelSelect(); }).catch(() => {});
   const now = new Date();

@@ -50,8 +50,9 @@
     },
     "tech-writer": {
       "tier": "mechanical",
-      "mistral": "zai-glm-5-3-flash",
-      "why": "STATUS.md/README updates are doc edits; cheapest alias"
+      "mistral": "haiku",
+      "why": "STATUS.md/README updates are doc edits; cheapest alias",
+      "cli": "agy"
     }
   },
   "default": {

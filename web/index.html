@@ -14,6 +14,7 @@
       <span id="conn" class="conn off">connecting…</span>
     </div>
     <div class="topbar-actions">
+      <span id="live-counts" class="proj"></span>
       <span id="proj" class="proj"></span>
       <button id="btn-refresh" class="btn small">↻ Refresh</button>
     </div>
@@ -69,12 +70,12 @@
           </table>
         </div>
       </section>
-
-      <section class="panel">
-        <h2>Swarm roster <span class="hint">(swarm/agents/*.md)</span></h2>
-        <div id="roster" class="roster"></div>
-      </section>
     </div>
+
+    <section class="panel span12">
+      <h2>Swarm roster <span class="hint">(swarm/agents/*.md — click ⚡ model to change it)</span></h2>
+      <div id="roster" class="roster"></div>
+    </section>
   </div>
 
   <dialog id="session-dialog">
