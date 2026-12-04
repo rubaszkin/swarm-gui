@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Swarm Monitor — live agent activity</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🐝</span>
+      <h1>Swarm Monitor</h1>
+      <span id="conn" class="conn off">connecting…</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="proj" class="proj"></span>
+      <button id="btn-refresh" class="btn small">↻ Refresh</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div class="col-stack span8">
+      <section class="panel">
+        <h2>Live Claude sessions <span class="hint">(~/.claude/projects)</span> <span id="refresh-info" class="hint"></span></h2>
+        <div id="sessions" class="sessions"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Dispatch task</h2>
+        <textarea id="task-prompt" rows="3" placeholder="Task for a swarm role… (Ctrl+Enter to send)"></textarea>
+        <div class="composer-row">
+          <select id="task-agent"></select>
+          <select id="task-cli">
+            <option value="claude">claude</option>
+            <option value="agy">agy</option>
+            <option value="vibe" selected>vibe (Mistral)</option>
+          </select>
+        </div>
+        <div class="composer-row">
+          <select id="task-model" title="Model alias passed as --model"></select>
+          <button id="btn-send" class="btn primary">Send</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="col-stack span4">
+      <section class="panel">
+        <div class="tabs">
+          <h2 class="tab active" data-tab="board">Task board</h2>
+          <h2 class="tab" data-tab="tokens">Tokens used</h2>
+        </div>
+        <div id="tab-board">
+        <div class="board">
+          <div class="col" data-status="queued"><h3>⏳ Queued <span class="count" id="c-queued"></span></h3><div id="col-queued" class="col-body"></div></div>
+          <div class="col" data-status="running"><h3>▶ Running <span class="count" id="c-running"></span></h3><div id="col-running" class="col-body"></div></div>
+          <div class="col" data-status="done"><h3>✔ Done <span class="count" id="c-done"></span></h3><div id="col-done" class="col-body"></div></div>
+          <div class="col" data-status="error"><h3>✖ Error <span class="count" id="c-error"></span></h3><div id="col-error" class="col-body"></div></div>
+        </div>
+        </div>
+        <div id="tab-tokens" hidden>
+          <table class="tok-table">
+            <thead><tr><th>task</th><th>role</th><th>model</th><th>status</th><th>input</th><th>output</th><th>cache read</th><th>cache write</th><th>total</th></tr></thead>
+            <tbody id="tok-body"></tbody>
+            <tfoot id="tok-foot"></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Swarm roster <span class="hint">(swarm/agents/*.md)</span></h2>
+        <div id="roster" class="roster"></div>
+      </section>
+    </div>
+  </div>
+
+  <dialog id="log-dialog">
+    <h2 id="log-title">Task log</h2>
+    <pre id="log-body"></pre>
+    <form method="dialog"><button class="btn">Close</button></form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

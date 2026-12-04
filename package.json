@@ -1,0 +1,13 @@
+{
+  "name": "sworm-gui",
+  "version": "0.1.0",
+  "description": "GUI to show and manage a swarm of AI agents running via claude, agy and vibe CLIs",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

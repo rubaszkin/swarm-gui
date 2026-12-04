@@ -1,0 +1,193 @@
+// Swarm Monitor frontend: REST + SSE against the Python backend.
+
+const state = { sessions: [], roster: [], tasks: [], project: '' };
+const $ = (s) => document.querySelector(s);
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+  return res.json();
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtTok = (n) => (n >= 1_000_000 ? (n / 1_000_000).toFixed(2) + 'M' : n >= 1_000 ? (n / 1_000).toFixed(1) + 'k' : String(n));
+const fmtIdle = (s) => (s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`);
+
+// ---------- sessions ----------
+function renderSessions() {
+  const el = $('#sessions');
+  if (!state.sessions.length) { el.innerHTML = '<span class="empty">No Claude sessions found yet.</span>'; return; }
+  el.innerHTML = '';
+  for (const s of state.sessions.slice(0, 24)) {
+    const card = document.createElement('div');
+    card.className = 'session-card' + (s.active ? ' active' : '');
+    card.innerHTML = `
+      <div class="s-head">
+        <span class="status-dot ${s.active ? 'status-active' : 'status-idle'}" title="${s.active ? 'active' : 'idle'}"></span>
+        <span class="proj-name" title="${esc(s.project)}">${esc(s.project)}</span>
+        ${s.model ? `<span class="model-badge">${esc(s.model)}</span>` : ''}
+      </div>
+      <div class="s-task">${esc(s.task || '(no prompt yet)')}</div>
+      <div class="s-tokens">
+        <span>in <b>${fmtTok(s.usage.input)}</b></span>
+        <span>out <b>${fmtTok(s.usage.output)}</b></span>
+        <span>cache read <b>${fmtTok(s.usage.cache_read)}</b></span>
+        <span>cache write <b>${fmtTok(s.usage.cache_creation)}</b></span>
+        <span>total <b class="tok">${fmtTok(s.total_tokens)}</b></span>
+      </div>
+      <div class="s-meta">${s.messages} messages · ${s.active ? 'active now' : 'idle ' + fmtIdle(s.idle_for_s)} · ${esc((s.session || '').slice(0, 8))}</div>
+      <div class="s-last">${esc(s.last_event || '')}</div>`;
+    el.appendChild(card);
+  }
+}
+
+// ---------- roster ----------
+function mistralModels() {
+  return (state.models && state.models.available_models) || ['mistral-large-4-0', 'deepseek-v4-1-flash-1017', 'zai-glm-5-3', 'zai-glm-5-3-flash'];
+}
+
+function renderRoster() {
+  const el = $('#roster');
+  el.innerHTML = '';
+  const busyRoles = new Set(state.tasks.filter((t) => t.status === 'running' && t.agent).map((t) => t.agent));
+  for (const r of state.roster) {
+    const chip = document.createElement('div');
+    chip.className = 'role-chip' + (busyRoles.has(r.name) ? ' busy' : '');
+    chip.innerHTML = `
+      <div class="r-name">${esc(r.name)}
+        ${r.model ? `<span class="r-model" title="Claude tier from Tenders">${esc(r.model)}</span>` : ''}
+        ${r.mistral ? `<span class="r-model mistral" title="${esc(r.why || '')}">⚡ ${esc(r.mistral)}</span>` : ''}
+        ${busyRoles.has(r.name) ? '<span class="status-dot status-active" style="margin-left:auto"></span>' : ''}</div>
+      <div class="r-desc">${esc(r.description || '')}</div>`;
+    el.appendChild(chip);
+  }
+  const sel = $('#task-agent');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">(orchestrator — no role)</option>' +
+    state.roster.map((r) => `<option value="${esc(r.name)}">${esc(r.name)} — ⚡${esc(r.mistral || 'mistral-medium-3')}</option>`).join('');
+  sel.value = cur;
+  updateModelSelect();
+}
+
+function updateModelSelect() {
+  const sel = $('#task-model');
+  const role = state.roster.find((r) => r.name === $('#task-agent').value);
+  const suggested = (role && role.mistral) || (state.models && state.models.default && state.models.default.mistral) || 'mistral-medium-3';
+  sel.innerHTML = mistralModels().map((m) => `<option value="${m}" ${m === suggested ? 'selected' : ''}>${m}${m === suggested ? ' (suggested)' : ''}</option>`).join('');
+}
+
+// ---------- task board ----------
+function renderTasks() {
+  for (const st of ['queued', 'running', 'done', 'error']) {
+    const col = $(`#col-${st}`);
+    const list = state.tasks.filter((t) => t.status === st);
+    $(`#c-${st}`).textContent = list.length;
+    col.innerHTML = '';
+    for (const t of list.slice().reverse()) {
+      const card = document.createElement('div');
+      card.className = `task-card st-${st}`;
+      const tot = t.tokens.input + t.tokens.output + t.tokens.cache_read + t.tokens.cache_creation;
+      card.innerHTML = `
+        <div class="t-prompt">${esc(t.prompt)}</div>
+        <div class="t-meta">
+          <span>${esc(t.agent || 'orchestrator')} · ${esc(t.cli)}${t.model ? ` · ⚡${esc(t.model)}` : ''}</span>
+          ${tot ? `<span class="tok">${fmtTok(tot)} tok (in ${fmtTok(t.tokens.input)} / out ${fmtTok(t.tokens.output)})</span>` : ''}
+          ${t.error ? `<span style="color:var(--red)">${esc(t.error)}</span>` : ''}
+        </div>
+        <div class="t-actions">
+          <button class="btn small" data-log="${t.id}">log</button>
+          ${t.status === 'running' ? `<button class="btn small danger" data-stop="${t.id}">stop</button>` : ''}
+        </div>`;
+      col.appendChild(card);
+    }
+  }
+  col: {
+    document.querySelectorAll('[data-log]').forEach((b) => (b.onclick = () => showLog(b.dataset.log)));
+    document.querySelectorAll('[data-stop]').forEach((b) => (b.onclick = async () => {
+      try { await api(`/api/tasks/${b.dataset.stop}/stop`, { method: 'POST' }); } catch (e) { alert(e.message); }
+    }));
+  }
+}
+
+async function showLog(id) {
+  try {
+    const { log } = await api(`/api/tasks/${id}/log`);
+    $('#log-title').textContent = `Task ${id} — log`;
+    $('#log-body').textContent = log || '(empty)';
+    $('#log-dialog').showModal();
+  } catch (e) { alert(e.message); }
+}
+
+// ---------- SSE ----------
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onopen = () => { $('#conn').textContent = 'live'; $('#conn').className = 'conn on'; };
+  es.onerror = () => { $('#conn').textContent = 'reconnecting…'; $('#conn').className = 'conn off'; };
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === 'sessions') { state.sessions = ev.data; renderSessions(); }
+    else if (ev.type === 'tasks' || ev.type === 'task') {
+      if (ev.type === 'tasks') state.tasks = ev.data;
+      else {
+        const i = state.tasks.findIndex((t) => t.id === ev.data.id);
+        if (i >= 0) state.tasks[i] = ev.data; else state.tasks.push(ev.data);
+      }
+      renderTasks();
+      renderRoster();
+    }
+  };
+}
+
+// ---------- wiring ----------
+function renderTokens() {
+  const body = $('#tok-body');
+  const foot = $('#tok-foot');
+  body.innerHTML = '';
+  const tot = { input: 0, output: 0, cache_read: 0, cache_creation: 0 };
+  for (const t of state.tasks.slice().reverse()) {
+    const tr = document.createElement('tr');
+    const total = t.tokens.input + t.tokens.output + t.tokens.cache_read + t.tokens.cache_creation;
+    for (const k of ['input', 'output', 'cache_read', 'cache_creation']) tot[k] += t.tokens[k];
+    tr.innerHTML = `<td>${esc(t.id.slice(0, 8))}<br><span style="color:var(--muted)">${esc(t.prompt.slice(0, 40))}</span></td>
+      <td>${esc(t.agent || 'orchestrator')}</td><td>${esc(t.model || '-')}</td><td>${esc(t.status)}</td>
+      <td>${fmtTok(t.tokens.input)}</td><td>${fmtTok(t.tokens.output)}</td>
+      <td>${fmtTok(t.tokens.cache_read)}</td><td>${fmtTok(t.tokens.cache_creation)}</td>
+      <td class="tok">${fmtTok(total)}</td>`;
+    body.appendChild(tr);
+  }
+  const grand = tot.input + tot.output + tot.cache_read + tot.cache_creation;
+  foot.innerHTML = `<tr><td>TOTAL (${state.tasks.length} tasks)</td><td></td><td></td><td></td>
+    <td>${fmtTok(tot.input)}</td><td>${fmtTok(tot.output)}</td><td>${fmtTok(tot.cache_read)}</td>
+    <td>${fmtTok(tot.cache_creation)}</td><td>${fmtTok(grand)}</td></tr>`;
+}
+
+async function refresh() {
+  const s = await api('/api/state');
+  state.sessions = s.sessions; state.roster = s.roster; state.tasks = s.tasks; state.models = s.models; state.project = s.project;
+  $('#proj').textContent = s.project;
+  const now = new Date();
+  $('#refresh-info').textContent = `· auto-refresh 5s · updated ${now.toLocaleTimeString()}`;
+  for (const fn of [renderSessions, renderRoster, renderTasks, renderTokens]) {
+    try { fn(); } catch (e) { console.error(e); }
+  }
+}
+
+$('#btn-send').addEventListener('click', async () => {
+  const prompt = $('#task-prompt').value.trim();
+  if (!prompt) return;
+  $('#task-prompt').value = '';
+  try {
+    await api('/api/tasks', { method: 'POST', body: JSON.stringify({ prompt, agent: $('#task-agent').value || null, cli: $('#task-cli').value, model: $('#task-model').value || null }) });
+  } catch (e) { alert(e.message); }
+});
+$('#task-prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('#btn-send').click(); });
+$('#task-agent').addEventListener('change', updateModelSelect);
+$('#btn-refresh').addEventListener('click', refresh);
+document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === tab));
+  $('#tab-board').hidden = tab.dataset.tab !== 'board';
+  $('#tab-tokens').hidden = tab.dataset.tab !== 'tokens';
+}));
+
+refresh().then(connect);
+setInterval(() => { refresh().catch(() => {}); }, 5000); // current task refresh every 5 s
