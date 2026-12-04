@@ -31,15 +31,16 @@ function takeNext() {
   return pending.splice(idx, 1)[0];
 }
 
+// Any agent not currently running can take work; an agent whose last run ended
+// in error/stopped is still usable (otherwise auto-assigned tasks queue forever).
 function idleAgents() {
-  return listAgents().filter(a => a.status === 'idle');
+  return listAgents().filter(a => a.status !== 'running');
 }
 
 function pickAgent(task) {
   if (task.agentId) {
     const a = getAgent(task.agentId);
-    if (!a) throw new Error('target agent not found');
-    return a;
+    return a; // may be null if the agent was removed; handled in pump()
   }
   const idle = idleAgents();
   if (!idle.length) return null;
@@ -51,6 +52,11 @@ export function pump() {
   let task;
   while ((task = takeNext())) {
     const agent = pickAgent(task);
+    if (!agent && task.agentId) { // targeted agent was removed: drop the task, report it
+      publish('task.started', { task, agentId: null });
+      publish('task.finished', { task, agentId: task.agentId, error: 'target agent not found' });
+      continue;
+    }
     if (!agent) { pending.unshift(task); break; } // nobody idle; retry later
     const current = task; // capture: `task` is reassigned by the loop
     lastUsed.set(agent.id, Date.now());

@@ -78,7 +78,7 @@
   </div>
 
   <dialog id="session-dialog">
-    <h2>All sessions <span class="hint">(click one to run a task in it)</span></h2>
+    <h2>All sessions <span class="hint">(Claude sessions — click one to resume it with claude or agy)</span></h2>
     <div id="session-list" class="session-list"></div>
     <div id="session-run" hidden>
       <p class="hint" id="session-run-title"></p>
@@ -87,9 +87,6 @@
         <select id="session-cli">
           <option value="claude">claude (resume -r)</option>
           <option value="agy">agy (resume -r)</option>
-          <option value="vibe">mistral/vibe (--resume)</option>
-          <option value="ollama">ollama (fresh)</option>
-          <option value="lms">lm studio (fresh)</option>
         </select>
         <button id="btn-session-run" class="btn primary">Run in session</button>
       </div>

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { publish, subscribe, replay } from './src/bus.js';
+import { publish, subscribe, replay, currentSeq, BOOT } from './src/bus.js';
 import { loadAgents, listAgents, getAgent, createAgent, updateAgent, deleteAgent, publicView, httpError } from './src/agents.js';
 import { runTask, stopAgent } from './src/runner.js';
 import { addTask, listTasks, pump } from './src/queue.js';
@@ -52,7 +52,7 @@ async function handleApi(req, res, url) {
   if (parts[1] === 'events' && method === 'GET') return handleEvents(req, res);
 
   if (parts[1] === 'agents' && method === 'GET' && parts.length === 2) {
-    return sendJson(res, 200, { agents: listAgents() });
+    return sendJson(res, 200, { agents: listAgents(), seq: currentSeq(), boot: BOOT });
   }
   if (parts[1] === 'agents' && method === 'POST' && parts.length === 2) {
     const body = await readBody(req);
@@ -101,7 +101,7 @@ async function handleApi(req, res, url) {
   }
 
   if (parts[1] === 'tasks') {
-    if (method === 'GET' && parts.length === 2) return sendJson(res, 200, { tasks: listTasks() });
+    if (method === 'GET' && parts.length === 2) return sendJson(res, 200, { tasks: listTasks(), seq: currentSeq(), boot: BOOT });
     if (method === 'POST' && parts.length === 2) {
       const body = await readBody(req);
       const task = addTask(body);

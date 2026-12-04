@@ -96,8 +96,12 @@ def parse_session_file(path):
     return summary
 
 
+_file_cache = {}  # path -> (mtime, size, summary)
+
+
 def scan_sessions():
-    """Return (sessions, fingerprint). Sessions sorted by last activity desc."""
+    """Return (sessions, fingerprint). Sessions sorted by last activity desc.
+    Parses only files whose mtime/size changed since the last scan."""
     sessions = []
     if os.path.isdir(PROJECTS_DIR):
         for proj in sorted(os.listdir(PROJECTS_DIR)):
@@ -105,8 +109,22 @@ def scan_sessions():
             if not os.path.isdir(pdir):
                 continue
             for f in sorted(os.listdir(pdir)):
-                if f.endswith('.jsonl'):
-                    sessions.append(parse_session_file(os.path.join(pdir, f)))
+                if not f.endswith('.jsonl'):
+                    continue
+                path = os.path.join(pdir, f)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    _file_cache.pop(path, None)
+                    continue
+                key = (st.st_mtime, st.st_size)
+                cached = _file_cache.get(path)
+                if cached and cached[0] == key:
+                    sessions.append(cached[1])
+                else:
+                    summary = parse_session_file(path)
+                    _file_cache[path] = (key, summary)
+                    sessions.append(summary)
     now = time.time()
     for s in sessions:
         s['active'] = (now - s['mtime']) < ACTIVE_WINDOW_S

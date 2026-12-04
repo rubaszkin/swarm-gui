@@ -28,17 +28,47 @@ function statusClass(status) {
   return { idle: 'status-idle', running: 'status-running', error: 'status-error', stopped: 'status-stopped' }[status] || 'status-stopped';
 }
 
+const cardEl = (id) => agentsEl.querySelector(`.agent-card[data-id="${CSS.escape(id)}"]`);
+const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+
+// Reconcile cards instead of wiping the grid, so a half-typed prompt, its focus
+// and the log scroll position survive status updates from other agents.
 function renderAgents() {
-  agentsEl.innerHTML = '';
   if (!state.agents.size) {
     agentsEl.innerHTML = '<div class="empty-state">No agents yet. Click “+ Add agent” to spawn the first one.</div>';
     renderAgentSelect();
     return;
   }
+  agentsEl.querySelector('.empty-state')?.remove();
   for (const agent of state.agents.values()) {
-    agentsEl.appendChild(agentCard(agent));
+    const old = cardEl(agent.id);
+    if (old) swapCard(old, agentCard(agent));
+    else {
+      const card = agentCard(agent);
+      agentsEl.appendChild(card);
+      const log = card.querySelector('.log');
+      log.scrollTop = log.scrollHeight; // must happen after the card is in the DOM
+    }
+  }
+  for (const el of [...agentsEl.querySelectorAll('.agent-card')]) {
+    if (!state.agents.has(el.dataset.id)) el.remove();
   }
   renderAgentSelect();
+}
+
+function swapCard(old, fresh) {
+  const oldTa = old.querySelector('.agent-prompt');
+  const newTa = fresh.querySelector('.agent-prompt');
+  const oldLog = old.querySelector('.log');
+  const focused = document.activeElement === oldTa;
+  const { selectionStart, selectionEnd } = oldTa;
+  const stick = nearBottom(oldLog);
+  const top = oldLog.scrollTop;
+  newTa.value = oldTa.value;
+  old.replaceWith(fresh);
+  const newLog = fresh.querySelector('.log');
+  newLog.scrollTop = stick ? newLog.scrollHeight : top;
+  if (focused) { newTa.focus(); newTa.setSelectionRange(selectionStart, selectionEnd); }
 }
 
 function renderAgentSelect() {
@@ -87,7 +117,6 @@ function agentCard(agent) {
   log.className = 'log';
   const lines = state.logs.get(agent.id) || [];
   for (const l of lines.slice(-400)) log.appendChild(logLine(l));
-  log.scrollTop = log.scrollHeight;
   card.appendChild(log);
 
   const input = document.createElement('div');
@@ -120,6 +149,11 @@ function agentCard(agent) {
   clearBtn.className = 'btn small';
   clearBtn.textContent = 'Clear log';
   clearBtn.addEventListener('click', () => { state.logs.set(agent.id, []); log.innerHTML = ''; });
+  const editBtn = document.createElement('button');
+  editBtn.className = 'btn small';
+  editBtn.textContent = 'Edit';
+  editBtn.disabled = agent.status === 'running';
+  editBtn.addEventListener('click', () => openAgentDialog(agent));
   const delBtn = document.createElement('button');
   delBtn.className = 'btn small danger';
   delBtn.textContent = 'Remove';
@@ -127,7 +161,7 @@ function agentCard(agent) {
     if (!confirm(`Remove agent “${agent.name}”?`)) return;
     try { await api(`/api/agents/${agent.id}`, { method: 'DELETE' }); } catch (e) { alert(e.message); }
   });
-  actions.append(stopBtn, clearBtn, delBtn);
+  actions.append(stopBtn, editBtn, clearBtn, delBtn);
   card.appendChild(actions);
 
   return card;
@@ -166,11 +200,12 @@ function appendLog(agentId, entry) {
   const arr = state.logs.get(agentId);
   arr.push(entry);
   if (arr.length > 2000) arr.splice(0, arr.length - 2000);
-  const card = agentsEl.querySelector(`.agent-card[data-id="${agentId}"] .log`);
-  if (card) {
-    card.appendChild(logLine(entry));
-    while (card.children.length > 400) card.firstChild.remove();
-    card.scrollTop = card.scrollHeight;
+  const log = cardEl(agentId)?.querySelector('.log');
+  if (log) {
+    const stick = nearBottom(log); // don't yank the view if the user scrolled up to read
+    log.appendChild(logLine(entry));
+    while (log.children.length > 400) log.firstChild.remove();
+    if (stick) log.scrollTop = log.scrollHeight;
   }
 }
 
@@ -179,30 +214,60 @@ function escapeHtml(s) {
 }
 
 // ---------- SSE ----------
+// The server replays its last 200 events on every (re)connect. Each event has a
+// seq: skip ones already applied (lastSeq), and skip state events older than the
+// REST snapshot (snapshotSeq) — their effect is already in that snapshot. Output
+// lines older than the snapshot are still wanted, since logs aren't in REST.
+let bootId = null;
+let lastSeq = 0;
+let snapshotSeq = 0;
+
+function handleEvent(ev) {
+  if (ev.boot !== bootId) { // server restarted: its seq starts over
+    bootId = ev.boot; lastSeq = 0; snapshotSeq = 0; state.logs.clear();
+    refresh().catch(() => {});
+  }
+  if (ev.seq <= lastSeq) return;
+  lastSeq = ev.seq;
+  const stale = ev.seq <= snapshotSeq;
+
+  if (ev.type === 'agent.output') appendLog(ev.data.agentId, { kind: ev.data.kind, text: ev.data.text });
+  else if (stale) return;
+  else if (ev.type === 'agent.status' && ev.data.agent) upsertAgent(ev.data.agent);
+  else if (ev.type === 'agent.removed') { state.agents.delete(ev.data.agentId); state.logs.delete(ev.data.agentId); renderAgents(); }
+  else if (ev.type === 'task.queued') {
+    if (!state.queue.some((t) => t.id === ev.data.task.id)) state.queue.push(ev.data.task);
+    renderQueue();
+  }
+  else if (ev.type === 'task.started') {
+    state.queue = state.queue.filter((t) => t.id !== ev.data.task.id);
+    renderQueue();
+  }
+  else if (ev.type === 'task.finished' && ev.data.error && !state.agents.has(ev.data.agentId)) {
+    // its agent was removed before the task could start
+    alert(`Task failed: ${ev.data.error}`);
+  }
+}
+
 function connectEvents() {
   const es = new EventSource('/api/events');
-  es.onopen = () => { connEl.textContent = 'live'; connEl.className = 'conn on'; };
-  es.onerror = () => { connEl.textContent = 'reconnecting…'; connEl.className = 'conn off'; };
-  es.onmessage = (msg) => {
-    const ev = JSON.parse(msg.data);
-    if (ev.type === 'agent.status' && ev.data.agent) upsertAgent(ev.data.agent);
-    else if (ev.type === 'agent.removed') { state.agents.delete(ev.data.agentId); state.logs.delete(ev.data.agentId); renderAgents(); }
-    else if (ev.type === 'agent.output') appendLog(ev.data.agentId, { kind: ev.data.kind, text: ev.data.text });
-    else if (ev.type === 'task.queued') { state.queue.push(ev.data.task); renderQueue(); }
-    else if (ev.type === 'task.started') {
-      state.queue = state.queue.filter((t) => t.id !== ev.data.task.id);
-      renderQueue();
-    }
-    else if (ev.type === 'task.finished') { /* status event follows via agent.status */ }
+  let opened = false;
+  es.onopen = () => {
+    connEl.textContent = 'live'; connEl.className = 'conn on';
+    if (opened) refresh().catch(() => {}); // events may have been missed while away
+    opened = true;
   };
+  es.onerror = () => { connEl.textContent = 'reconnecting…'; connEl.className = 'conn off'; };
+  es.onmessage = (msg) => handleEvent(JSON.parse(msg.data));
 }
 
 // ---------- Wiring ----------
 async function refresh() {
-  const { agents } = await api('/api/agents');
-  state.agents = new Map(agents.map((a) => [a.id, a]));
-  const { tasks } = await api('/api/tasks');
-  state.queue = tasks;
+  const [a, t] = await Promise.all([api('/api/agents'), api('/api/tasks')]);
+  if (a.boot !== bootId) { bootId = a.boot; lastSeq = 0; state.logs.clear(); }
+  snapshotSeq = Math.min(a.seq, t.seq);
+  state.agents = new Map(a.agents.map((x) => [x.id, x]));
+  state.queue = t.tasks;
   renderAgents();
   renderQueue();
   refreshProject();
@@ -302,30 +367,50 @@ $('#task-prompt').addEventListener('keydown', (e) => {
 
 const dialog = $('#agent-dialog');
 const form = $('#agent-form');
-$('#btn-add-agent').addEventListener('click', () => {
+let editingId = null; // null = adding a new agent
+
+function setCustomVisible(cli) {
+  $('#custom-cmd-wrap').hidden = cli !== 'custom';
+  form.elements.command.required = cli === 'custom';
+}
+
+function openAgentDialog(agent = null) {
   form.reset();
-  $('#custom-cmd-wrap').hidden = true;
+  editingId = agent ? agent.id : null;
+  $('#dialog-title').textContent = agent ? `Edit agent “${agent.name}”` : 'Add agent';
+  if (agent) {
+    form.elements.name.value = agent.name;
+    form.elements.cli.value = agent.cli;
+    form.elements.model.value = agent.model || '';
+    form.elements.cwd.value = agent.cwd || '';
+    form.elements.autoApprove.checked = !!agent.autoApprove;
+    form.elements.command.value = agent.command || '';
+  }
+  setCustomVisible(form.elements.cli.value);
   dialog.showModal();
-});
-form.querySelector('[name="cli"]').addEventListener('change', (e) => {
-  $('#custom-cmd-wrap').hidden = e.target.value !== 'custom';
-});
+}
+
+$('#btn-add-agent').addEventListener('click', () => openAgentDialog());
+$('#btn-dialog-cancel').addEventListener('click', () => dialog.close());
+form.elements.cli.addEventListener('change', (e) => setCustomVisible(e.target.value));
 form.addEventListener('submit', async (e) => {
-  if (e.submitter.value !== 'save') return;
   e.preventDefault();
   const fd = new FormData(form);
   const body = {
-    name: fd.get('name'),
+    name: fd.get('name').trim(),
     cli: fd.get('cli'),
-    model: fd.get('model') || null,
-    cwd: fd.get('cwd') || null,
+    model: fd.get('model').trim() || null,
+    cwd: fd.get('cwd').trim() || null,
     autoApprove: fd.get('autoApprove') === 'on',
-    command: fd.get('command') || null,
+    command: fd.get('command').trim() || null,
   };
   try {
-    await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
+    if (editingId) await api(`/api/agents/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+    else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
     dialog.close();
   } catch (err) { alert(err.message); }
 });
 
-refresh().then(connectEvents);
+refresh()
+  .catch((e) => { connEl.textContent = `load failed: ${e.message}`; })
+  .finally(connectEvents);

@@ -105,11 +105,17 @@ export function updateAgent(id, patch) {
   const a = agents.get(id);
   if (!a) throw httpError(404, 'agent not found');
   if (a.runtime.status === 'running') throw httpError(409, 'stop the agent before editing');
+  // validate everything before mutating, so a rejected PATCH changes nothing
+  if (patch.cli !== undefined && !CLI_TYPES.includes(patch.cli)) throw httpError(400, `cli must be one of ${CLI_TYPES.join(', ')}`);
+  if (patch.name !== undefined && (typeof patch.name !== 'string' || !patch.name.trim())) throw httpError(400, 'name is required');
+  const nextCli = patch.cli ?? a.cli;
+  const nextCommand = patch.command !== undefined ? patch.command : a.command;
+  if (nextCli === 'custom' && !nextCommand) throw httpError(400, 'custom cli requires a command template');
   for (const key of ['name', 'model', 'cwd', 'command']) {
-    if (patch[key] !== undefined) a[key] = patch[key];
+    if (patch[key] !== undefined) a[key] = key === 'name' ? patch.name.trim() : patch[key];
   }
   if (patch.autoApprove !== undefined) a.autoApprove = !!patch.autoApprove;
-  if (patch.cli !== undefined && CLI_TYPES.includes(patch.cli)) a.cli = patch.cli;
+  if (patch.cli !== undefined) a.cli = patch.cli;
   if (patch.roleDescription !== undefined) a.roleDescription = patch.roleDescription;
   persist();
   return a;

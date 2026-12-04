@@ -44,7 +44,7 @@
   <main id="agents" class="agents-grid"></main>
 
   <dialog id="agent-dialog">
-    <form method="dialog" id="agent-form">
+    <form id="agent-form">
       <h2 id="dialog-title">Add agent</h2>
       <label>Name <input name="name" required placeholder="e.g. scout-1" /></label>
       <label>CLI
@@ -62,8 +62,9 @@
         <input name="command" placeholder="e.g. mycli --prompt {prompt}" />
       </label>
       <div class="dialog-actions">
-        <button value="cancel" class="btn">Cancel</button>
-        <button value="save" class="btn primary">Save</button>
+        <!-- type="button": Enter in a field triggers the form's first submit button, which must be Save -->
+        <button type="button" id="btn-dialog-cancel" class="btn">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
       </div>
     </form>
   </dialog>

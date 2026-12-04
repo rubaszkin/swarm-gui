@@ -152,18 +152,31 @@ function checkedClis() {
   return [...document.querySelectorAll('#cli-picker input:checked')].map((c) => c.value);
 }
 
+// A model picked by hand survives the 5 s redraws until the CLI or role changes.
+let modelTouched = false;
+let modelKey = '';
 function updateModelSelect() {
   const sel = $('#task-model');
   const clis = checkedClis();
   const first = clis[0] || 'vibe';
-  const role = state.roster.find((r) => r.name === $('#task-agent').value);
-  let list = (state.cliModels && state.cliModels[first]) || mistralModels();
-  const suggested = first === 'vibe' && role && role.mistral ? role.mistral : (list[0] || '');
+  const roleName = $('#task-agent').value;
+  const key = `${first}|${roleName}`;
+  if (key !== modelKey) { modelTouched = false; modelKey = key; }
+  const role = state.roster.find((r) => r.name === roleName);
+  const list = (state.cliModels && state.cliModels[first]) || (first === 'vibe' ? mistralModels() : []);
+  const prev = sel.value;
+  const suggested = role && role.mistral && (role.cli || 'vibe') === first ? role.mistral : (list[0] || '');
+  const want = modelTouched && (prev === '' || list.includes(prev)) ? prev : suggested;
   sel.innerHTML = '<option value="">auto (per-CLI default)</option>' +
-    list.map((m) => `<option value="${m}" ${m === suggested ? 'selected' : ''}>${m}</option>`).join('');
+    list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  sel.value = list.includes(want) ? want : '';
+  sel.title = clis.length > 1
+    ? `Model applies to ${first} only; the other CLIs use their default`
+    : 'Model for the selected CLI (auto = per-CLI default)';
 }
 
 document.querySelectorAll('#cli-picker input').forEach((c) => c.addEventListener('change', updateModelSelect));
+$('#task-model').addEventListener('change', () => { modelTouched = true; });
 
 // ---------- task board ----------
 function renderTasks() {
@@ -190,12 +203,10 @@ function renderTasks() {
       col.appendChild(card);
     }
   }
-  col: {
-    document.querySelectorAll('[data-log]').forEach((b) => (b.onclick = () => showLog(b.dataset.log)));
-    document.querySelectorAll('[data-stop]').forEach((b) => (b.onclick = async () => {
-      try { await api(`/api/tasks/${b.dataset.stop}/stop`, { method: 'POST' }); } catch (e) { alert(e.message); }
-    }));
-  }
+  document.querySelectorAll('[data-log]').forEach((b) => (b.onclick = () => showLog(b.dataset.log)));
+  document.querySelectorAll('[data-stop]').forEach((b) => (b.onclick = async () => {
+    try { await api(`/api/tasks/${b.dataset.stop}/stop`, { method: 'POST' }); } catch (e) { alert(e.message); }
+  }));
 }
 
 async function showLog(id) {
@@ -223,6 +234,7 @@ function connect() {
         if (i >= 0) state.tasks[i] = ev.data; else state.tasks.push(ev.data);
       }
       renderTasks();
+      renderTokens();
       renderRoster();
     }
   };
@@ -251,7 +263,14 @@ function renderTokens() {
     <td>${fmtTok(tot.cache_creation)}</td><td>${fmtTok(grand)}</td></tr>`;
 }
 
+let refreshing = false;
 async function refresh() {
+  if (refreshing) return; // don't stack 5 s polls when the server is slow
+  refreshing = true;
+  try { await doRefresh(); } finally { refreshing = false; }
+}
+
+async function doRefresh() {
   const s = await api('/api/state');
   state.sessions = s.sessions; state.roster = s.roster; state.tasks = s.tasks; state.models = s.models; state.project = s.project;
   $('#proj').textContent = s.project;
@@ -270,6 +289,7 @@ $('#btn-send').addEventListener('click', async () => {
   $('#task-prompt').value = '';
   try {
     const clis = checkedClis();
+    if (!clis.length) { $('#task-prompt').value = prompt; alert('Select at least one CLI.'); return; }
     const body = { prompt, agent: $('#task-agent').value || null, model: $('#task-model').value || null };
     if (clis.length === 1) body.cli = clis[0]; else body.clis = clis;
     await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
@@ -277,12 +297,14 @@ $('#btn-send').addEventListener('click', async () => {
 });
 $('#task-prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('#btn-send').click(); });
 $('#task-agent').addEventListener('change', updateModelSelect);
-$('#btn-refresh').addEventListener('click', refresh);
+$('#btn-refresh').addEventListener('click', () => refresh().catch((e) => alert(e.message)));
 document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === tab));
   $('#tab-board').hidden = tab.dataset.tab !== 'board';
   $('#tab-tokens').hidden = tab.dataset.tab !== 'tokens';
 }));
 
-refresh().then(connect);
+refresh()
+  .catch((e) => { $('#conn').textContent = `load failed: ${e.message}`; })
+  .finally(connect); // connect even if the first load failed
 setInterval(() => { refresh().catch(() => {}); }, 5000); // current task refresh every 5 s

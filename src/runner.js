@@ -79,7 +79,6 @@ export function runTask(agent, prompt) {
     }
     agent.runtime.proc = proc;
 
-    let buffer = '';
     const handleLine = (line, kind) => {
       if (!line) return;
       logStream.write(line + '\n');
@@ -91,22 +90,18 @@ export function runTask(agent, prompt) {
       publish('agent.output', { agentId: agent.id, kind: event ? 'event' : kind, text: line, event });
     };
 
-    proc.stdout.on('data', (chunk) => {
-      buffer += chunk.toString();
+    // one buffer per stream so partial stdout/stderr lines never get mixed
+    const buffers = { stdout: '', stderr: '' };
+    const onData = (kind) => (chunk) => {
+      buffers[kind] += chunk.toString();
       let idx;
-      while ((idx = buffer.indexOf('\n')) >= 0) {
-        handleLine(buffer.slice(0, idx), 'stdout');
-        buffer = buffer.slice(idx + 1);
+      while ((idx = buffers[kind].indexOf('\n')) >= 0) {
+        handleLine(buffers[kind].slice(0, idx).replace(/\r$/, ''), kind);
+        buffers[kind] = buffers[kind].slice(idx + 1);
       }
-    });
-    proc.stderr.on('data', (chunk) => {
-      buffer += chunk.toString();
-      let idx;
-      while ((idx = buffer.indexOf('\n')) >= 0) {
-        handleLine(buffer.slice(0, idx), 'stderr');
-        buffer = buffer.slice(idx + 1);
-      }
-    });
+    };
+    proc.stdout.on('data', onData('stdout'));
+    proc.stderr.on('data', onData('stderr'));
 
     proc.on('error', (err) => {
       publish('agent.output', { agentId: agent.id, kind: 'stderr', text: `spawn error: ${err.message}` });
@@ -114,7 +109,7 @@ export function runTask(agent, prompt) {
     });
 
     proc.on('close', (code) => {
-      if (buffer.trim()) handleLine(buffer, 'stdout');
+      for (const kind of ['stdout', 'stderr']) if (buffers[kind].trim()) handleLine(buffers[kind], kind);
       agent.runtime.proc = null;
       const status = code === 0 ? 'idle' : (code === null ? 'stopped' : 'error');
       setStatus(agent, status);
