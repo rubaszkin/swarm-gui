@@ -87,6 +87,9 @@ textarea, select { background: var(--panel-2); border: 1px solid var(--border); 
 .mm-item { display: block; width: 100%; text-align: left; background: none; border: none; color: var(--text); font: inherit; font-size: .82rem; padding: .35rem .5rem; border-radius: 6px; cursor: pointer; }
 .mm-item:hover { background: var(--panel); }
 .mm-item.current { color: var(--accent); }
+.mm-group { font-size: .68rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: .3rem .4rem .15rem; border-top: 1px solid var(--border); margin-top: .25rem; }
+.mm-group:first-of-type { border-top: none; margin-top: 0; }
+.model-menu { max-height: 60vh; overflow-y: auto; }
 .role-chip .r-desc { font-size: .75rem; color: var(--muted); margin-top: .25rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .role-chip.busy { border-color: var(--yellow); }
 

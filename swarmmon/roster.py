@@ -50,6 +50,7 @@ def read_roster():
             'file': f'swarm/agents/{f}',
             'tier': mm.get('tier'),
             'mistral': mm.get('mistral'),
+            'cli': mm.get('cli', 'vibe'),
             'why': mm.get('why', ''),
         })
     return roles
@@ -61,14 +62,15 @@ def mistral_for_role(role_name):
     return mm.get('mistral')
 
 
-def set_role_model(role_name, model):
-    """Persist a new default model for a role in swarm/models.json."""
+def set_role_model(role_name, model, cli=None):
+    """Persist a new default model (and its CLI) for a role in swarm/models.json."""
     with open(MODELS_FILE, encoding='utf-8') as fh:
         data = json.load(fh)
     roles = data.setdefault('roles', {})
     if role_name not in roles:
-        roles[role_name] = {'tier': 'implementation', 'mistral': model, 'why': 'set from Swarm Monitor UI'}
+        roles[role_name] = {'tier': 'implementation', 'mistral': model, 'cli': cli or 'vibe', 'why': 'set from Swarm Monitor UI'}
     roles[role_name]['mistral'] = model
+    roles[role_name]['cli'] = cli or roles[role_name].get('cli') or 'vibe'
     with open(MODELS_FILE, 'w', encoding='utf-8') as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
     return roles[role_name]

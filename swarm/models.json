@@ -40,7 +40,8 @@
     "qa": {
       "tier": "implementation",
       "mistral": "mistral-large-4-0",
-      "why": "fresh-context review of diffs and contracts"
+      "why": "fresh-context review of diffs and contracts",
+      "cli": "vibe"
     },
     "devops": {
       "tier": "mechanical",

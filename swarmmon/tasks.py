@@ -88,9 +88,14 @@ def add_task(prompt, agent=None, cli='claude', model=None, clis=None, session=No
         raise ValueError('prompt is required')
     if cli not in CLIS:
         raise ValueError(f"unsupported cli: {cli}")
-    if not model and agent and cli == 'vibe':
-        from .roster import mistral_for_role
-        model = mistral_for_role(agent)
+    if not model and agent:
+        from .roster import read_model_map
+        role_mm = read_model_map().get('roles', {}).get(agent) or {}
+        if role_mm.get('cli', 'vibe') == cli and role_mm.get('mistral'):
+            model = role_mm['mistral']  # role's configured model belongs to this CLI
+        elif cli == 'vibe':
+            from .roster import mistral_for_role
+            model = mistral_for_role(agent)
     if not model and cli in ('ollama', 'lms'):
         model = default_local_model(cli)
     t = {

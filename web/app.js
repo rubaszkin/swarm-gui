@@ -118,19 +118,28 @@ function renderRoster() {
 let modelMenu = null;
 function showModelMenu(anchor, role) {
   closeModelMenu();
-  const current = (state.roster.find((r) => r.name === role) || {}).mistral;
+  const r = state.roster.find((x) => x.name === role) || {};
+  const current = r.mistral;
   modelMenu = document.createElement('div');
   modelMenu.className = 'model-menu';
-  modelMenu.innerHTML = `<div class="mm-title">model for ${esc(role)}</div>` +
-    mistralModels().map((m) => `<button class="mm-item ${m === current ? 'current' : ''}" data-model="${esc(m)}">${esc(m)}${m === current ? ' ✓' : ''}</button>`).join('');
+  const groups = (state.cliModels || {});
+  const cliNames = { claude: 'claude', agy: 'agy', vibe: 'mistral (vibe)', ollama: 'ollama', lms: 'lm studio' };
+  let html = `<div class="mm-title">model for ${esc(role)} — all installed CLIs</div>`;
+  for (const cli of Object.keys(cliNames)) {
+    const models = groups[cli] || [];
+    if (!models.length) continue;
+    html += `<div class="mm-group">${cliNames[cli]}</div>` +
+      models.map((m) => `<button class="mm-item ${m === current ? 'current' : ''}" data-model="${esc(m)}" data-cli="${cli}">${esc(m)}${m === current ? ' ✓' : ''}</button>`).join('');
+  }
+  modelMenu.innerHTML = html;
   document.body.appendChild(modelMenu);
   const rect = anchor.getBoundingClientRect();
-  modelMenu.style.left = Math.min(rect.left, window.innerWidth - 260) + 'px';
+  modelMenu.style.left = Math.min(rect.left, window.innerWidth - 280) + 'px';
   modelMenu.style.top = (rect.bottom + 4) + 'px';
   modelMenu.querySelectorAll('.mm-item').forEach((b) => (b.onclick = async () => {
     closeModelMenu();
     try {
-      const res = await api('/api/models', { method: 'POST', body: JSON.stringify({ role, model: b.dataset.model }) });
+      const res = await api('/api/models', { method: 'POST', body: JSON.stringify({ role, model: b.dataset.model, cli: b.dataset.cli }) });
       state.roster = res.roster;
       renderRoster();
     } catch (e2) { alert(e2.message); }

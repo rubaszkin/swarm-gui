@@ -11,12 +11,34 @@ from . import sessions, tasks
 from .roster import read_roster, read_model_map, set_role_model
 
 
+CLAUDE_MODELS = ['sonnet', 'opus', 'haiku',
+                 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5',
+                 'claude-fable-5-1', 'claude-fable-5-2']
+
+
+def _vibe_catalog():
+    """All model ids known to vibe's catalog cache, plus the registered (working) aliases."""
+    try:
+        with open(os.path.expanduser(r'~\.vibe\model_catalog_cache.json'), encoding='utf-8') as fh:
+            import re
+            s = fh.read()
+        ids = sorted(set(re.findall(r'"([a-z0-9]+(?:-[a-z0-9]+)+)"', s)))
+        ids = [i for i in ids if re.search(r'\d|mistral|glm|deepseek|vibe', i)]
+        registered = read_model_map().get('available_models') or []
+        for r in registered:
+            if r not in ids:
+                ids.append(r)
+        return sorted(set(ids))
+    except Exception:
+        return read_model_map().get('available_models') or ['mistral-large-4-0']
+
+
 def cli_models():
-    """Available models per CLI: static aliases for cloud CLIs, live lists for local ones."""
+    """All possible models per installed CLI: full claude IDs, vibe catalog, live ollama/lms."""
     out = {
-        'claude': ['sonnet', 'opus', 'haiku'],
-        'agy': ['sonnet', 'opus', 'haiku'],
-        'vibe': (read_model_map().get('available_models') or ['mistral-large-4-0']),
+        'claude': CLAUDE_MODELS,
+        'agy': list(CLAUDE_MODELS),
+        'vibe': _vibe_catalog(),
         'ollama': [],
         'lms': [],
     }
@@ -29,7 +51,7 @@ def cli_models():
     try:
         import subprocess
         r = subprocess.run(['lms', 'ls'], capture_output=True, text=True, timeout=20)
-        out['lms'] = [p[0] for l in r.stdout.splitlines() if (p := l.split()) and p[0] != 'LLM' and not l.startswith('You have')]
+        out['lms'] = [p[0] for l in r.stdout.splitlines() if (p := l.split()) and p[0] not in ('LLM', 'EMBEDDING') and not l.startswith('You have') and 'embed' not in p[0].lower()]
     except Exception:
         pass
     return out
@@ -152,9 +174,9 @@ class Handler(BaseHTTPRequestHandler):
                 model = body.get('model')
                 if not role or not model:
                     return self._json(400, {'error': 'role and model are required'})
-                updated = set_role_model(role, model)
+                updated = set_role_model(role, model, body.get('cli'))
                 broadcast('roster', read_roster())
-                return self._json(200, {'role': role, 'model': updated['mistral'], 'roster': read_roster()})
+                return self._json(200, {'role': role, 'model': updated['mistral'], 'cli': updated.get('cli'), 'roster': read_roster()})
             if path.startswith('/api/tasks/') and path.endswith('/stop'):
                 tid = path.split('/')[3]
                 ok = tasks.stop_task(tid)
