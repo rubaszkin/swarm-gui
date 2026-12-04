@@ -253,10 +253,10 @@ function renderTokens() {
 
 async function refresh() {
   const s = await api('/api/state');
-  const cm = await api('/api/cli-models').catch(() => ({ models: {} }));
   state.sessions = s.sessions; state.roster = s.roster; state.tasks = s.tasks; state.models = s.models; state.project = s.project;
-  state.cliModels = cm.models;
   $('#proj').textContent = s.project;
+  // cli-models is cached server-side; fetch without blocking the render
+  api('/api/cli-models').then((cm) => { state.cliModels = cm.models; updateModelSelect(); }).catch(() => {});
   const now = new Date();
   $('#refresh-info').textContent = `· auto-refresh 5s · updated ${now.toLocaleTimeString()}`;
   for (const fn of [renderSessions, renderRoster, renderTasks, renderTokens]) {

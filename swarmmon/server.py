@@ -33,6 +33,26 @@ def _vibe_catalog():
         return read_model_map().get('available_models') or ['mistral-large-4-0']
 
 
+_cli_models_cache = {}
+
+
+def _refresh_cli_models():
+    global _cli_models_cache
+    try:
+        _cli_models_cache = cli_models()
+    except Exception:
+        pass
+
+
+def start_model_refresher():
+    _refresh_cli_models()  # populate once at startup
+    def loop():
+        while True:
+            time.sleep(30)
+            _refresh_cli_models()
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def cli_models():
     """All possible models per installed CLI: full claude IDs, vibe catalog, live ollama/lms."""
     out = {
@@ -147,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/health':
                 return self._json(200, {'ok': True})
             if path == '/api/cli-models':
-                return self._json(200, {'models': cli_models()})
+                return self._json(200, {'models': _cli_models_cache or cli_models()})
             return self._static(path)
         except Exception as e:
             return self._json(500, {'error': str(e)})
@@ -220,6 +240,7 @@ def serve(port=8377):
     tasks.on_event(lambda et, pl: broadcast(et, pl))
     tasks.start_worker()
     start_watcher()
+    start_model_refresher()
     httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     print(f'Swarm Monitor listening on http://localhost:{port}')
     print(f'Watching sessions in {sessions.PROJECTS_DIR}')
