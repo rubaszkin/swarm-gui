@@ -70,7 +70,14 @@ textarea, select { background: var(--panel-2); border: 1px solid var(--border); 
 .role-chip { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: .55rem .7rem; }
 .role-chip .r-name { font-weight: 600; display: flex; align-items: center; gap: .4rem; }
 .role-chip .r-model { font-size: .7rem; color: var(--blue); border: 1px solid var(--border); border-radius: 999px; padding: 0 .45rem; }
-.role-chip .r-model.mistral { color: var(--accent); border-color: rgba(240,180,41,.4); }
+.role-chip .r-model.mistral { color: var(--accent); border-color: rgba(240,180,41,.4); cursor: pointer; background: none; font: inherit; font-size: .7rem; border-radius: 999px; padding: 0 .45rem; border: 1px solid; }
+.role-chip .r-model.mistral:hover { background: rgba(240,180,41,.15); }
+
+.model-menu { position: fixed; z-index: 100; background: var(--panel-2); border: 1px solid var(--accent); border-radius: 8px; padding: .35rem; min-width: 230px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.mm-title { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: .2rem .4rem .35rem; }
+.mm-item { display: block; width: 100%; text-align: left; background: none; border: none; color: var(--text); font: inherit; font-size: .82rem; padding: .35rem .5rem; border-radius: 6px; cursor: pointer; }
+.mm-item:hover { background: var(--panel); }
+.mm-item.current { color: var(--accent); }
 .role-chip .r-desc { font-size: .75rem; color: var(--muted); margin-top: .25rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .role-chip.busy { border-color: var(--yellow); }
 

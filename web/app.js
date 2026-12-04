@@ -56,11 +56,15 @@ function renderRoster() {
     chip.innerHTML = `
       <div class="r-name">${esc(r.name)}
         ${r.model ? `<span class="r-model" title="Claude tier from Tenders">${esc(r.model)}</span>` : ''}
-        ${r.mistral ? `<span class="r-model mistral" title="${esc(r.why || '')}">⚡ ${esc(r.mistral)}</span>` : ''}
+        ${r.mistral ? `<button class="r-model mistral model-pick" data-role="${esc(r.name)}" title="Click to change model — ${esc(r.why || '')}">⚡ ${esc(r.mistral)} ▾</button>` : ''}
         ${busyRoles.has(r.name) ? '<span class="status-dot status-active" style="margin-left:auto"></span>' : ''}</div>
       <div class="r-desc">${esc(r.description || '')}</div>`;
     el.appendChild(chip);
   }
+  document.querySelectorAll('.model-pick').forEach((b) => (b.onclick = (e) => {
+    e.stopPropagation();
+    showModelMenu(b, b.dataset.role);
+  }));
   const sel = $('#task-agent');
   const cur = sel.value;
   sel.innerHTML = '<option value="">(orchestrator — no role)</option>' +
@@ -68,6 +72,30 @@ function renderRoster() {
   sel.value = cur;
   updateModelSelect();
 }
+
+let modelMenu = null;
+function showModelMenu(anchor, role) {
+  closeModelMenu();
+  const current = (state.roster.find((r) => r.name === role) || {}).mistral;
+  modelMenu = document.createElement('div');
+  modelMenu.className = 'model-menu';
+  modelMenu.innerHTML = `<div class="mm-title">model for ${esc(role)}</div>` +
+    mistralModels().map((m) => `<button class="mm-item ${m === current ? 'current' : ''}" data-model="${esc(m)}">${esc(m)}${m === current ? ' ✓' : ''}</button>`).join('');
+  document.body.appendChild(modelMenu);
+  const rect = anchor.getBoundingClientRect();
+  modelMenu.style.left = Math.min(rect.left, window.innerWidth - 260) + 'px';
+  modelMenu.style.top = (rect.bottom + 4) + 'px';
+  modelMenu.querySelectorAll('.mm-item').forEach((b) => (b.onclick = async () => {
+    closeModelMenu();
+    try {
+      const res = await api('/api/models', { method: 'POST', body: JSON.stringify({ role, model: b.dataset.model }) });
+      state.roster = res.roster;
+      renderRoster();
+    } catch (e2) { alert(e2.message); }
+  }));
+}
+function closeModelMenu() { if (modelMenu) { modelMenu.remove(); modelMenu = null; } }
+document.addEventListener('click', (e) => { if (modelMenu && !modelMenu.contains(e.target)) closeModelMenu(); });
 
 function updateModelSelect() {
   const sel = $('#task-model');
@@ -126,6 +154,7 @@ function connect() {
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === 'sessions') { state.sessions = ev.data; renderSessions(); }
+    else if (ev.type === 'roster') { state.roster = ev.data; renderRoster(); }
     else if (ev.type === 'tasks' || ev.type === 'task') {
       if (ev.type === 'tasks') state.tasks = ev.data;
       else {

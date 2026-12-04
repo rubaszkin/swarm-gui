@@ -8,7 +8,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import sessions, tasks
-from .roster import read_roster, read_model_map
+from .roster import read_roster, read_model_map, set_role_model
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASE_DIR, 'web')
@@ -112,6 +112,15 @@ class Handler(BaseHTTPRequestHandler):
                 t = tasks.add_task(body.get('prompt', ''), body.get('agent'),
                                    body.get('cli', 'claude'), body.get('model'))
                 return self._json(201, {'task': t})
+            if path == '/api/models':
+                body = self._body()
+                role = body.get('role')
+                model = body.get('model')
+                if not role or not model:
+                    return self._json(400, {'error': 'role and model are required'})
+                updated = set_role_model(role, model)
+                broadcast('roster', read_roster())
+                return self._json(200, {'role': role, 'model': updated['mistral'], 'roster': read_roster()})
             if path.startswith('/api/tasks/') and path.endswith('/stop'):
                 tid = path.split('/')[3]
                 ok = tasks.stop_task(tid)
