@@ -7,7 +7,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import sessions, tasks
+from . import config, sessions, tasks
 from .roster import read_roster, read_model_map, set_role_model
 
 
@@ -64,13 +64,13 @@ def cli_models():
     }
     try:
         import subprocess
-        r = subprocess.run(['ollama', 'list'], capture_output=True, text=True, timeout=20)
+        r = subprocess.run(['ollama', 'list'], capture_output=True, text=True, timeout=20, creationflags=config.NO_WINDOW)
         out['ollama'] = [l.split()[0] for l in r.stdout.splitlines()[1:] if l.strip()]
     except Exception:
         pass
     try:
         import subprocess
-        r = subprocess.run(['lms', 'ls'], capture_output=True, text=True, timeout=20)
+        r = subprocess.run(['lms', 'ls'], capture_output=True, text=True, timeout=20, creationflags=config.NO_WINDOW)
         out['lms'] = [p[0] for l in r.stdout.splitlines() if (p := l.split()) and p[0] not in ('LLM', 'EMBEDDING') and not l.startswith('You have') and 'embed' not in p[0].lower()]
     except Exception:
         pass
