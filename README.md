@@ -16,7 +16,9 @@ the agents' own files. It never writes into your project or into the agents' fol
 python swarm_monitor.py                 # open http://localhost:8377
 ```
 
-To watch one project folder (recommended), say which one:
+No folder is needed at start: the dashboard opens independently and you pick the
+folder to monitor from the **folder** dropdown in the header (folders with a live
+LLM session get a green `●`). To preselect one:
 
 ```bash
 # Git Bash / Linux / macOS
@@ -101,8 +103,8 @@ The page is laid out like a terminal diagram, read from top to bottom:
 | Item | Meaning |
 |---|---|
 | **title** | `SWARM_TITLE`, or the project folder's name |
-| **● live** (green) / **○ waiting** (brown) | Green when the lead session or any subagent, swarm member or task is working right now. Brown when everything is idle. |
-| **folder** | The project folder being watched (`SWARM_PROJECT`) |
+| **● live** (green) / **○ waiting** (brown) | Green only while a command from the orchestrator (a dispatched task with no role) is running or queued. Brown while waiting for one. |
+| **folder** | Switcher for the watched folder: every folder that has sessions, newest first; a green `●` marks folders with a live LLM session right now. Pick one to switch (`POST /api/project`) — the lead, project panel, subagents and dispatch target follow. |
 | **cli** | The tool and model of the main ("lead") session, e.g. `vibe · Mistral Large` |
 | **subagents** | Claude Code subagents + agy swarm members (the swarm coordinator is not counted, it is the lead) |
 | **running** | Dispatched tasks running + subagents running + swarm members working |
@@ -372,6 +374,7 @@ python swarm_monitor.py board approvals [--pending]
 | POST | `/api/sessions/<id>/run` | `{prompt, cli}` resumes a session with a new prompt |
 | POST | `/api/models` | Change a role's CLI/model |
 | POST | `/api/board/approve` | `{id}` approves a waiting board item once |
+| POST | `/api/project` | `{path}` switches the monitored folder at runtime (the folder switcher) |
 
 All POSTs require `X-Swarm-Token` (see [Security model](#security-model)).
 

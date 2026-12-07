@@ -135,6 +135,22 @@ def start_watcher():
     threading.Thread(target=_watcher_loop, daemon=True).start()
 
 
+def list_projects():
+    """Folders that have sessions, newest activity first — the folder switcher's options."""
+    ss, _ = all_sessions()
+    by = {}
+    for s in ss:
+        p = s.get('cwd') or s.get('project')
+        if not p:
+            continue
+        e = by.setdefault(p, {'path': p, 'sessions': 0, 'live': 0, 'last': 0})
+        e['sessions'] += 1
+        if s.get('active'):
+            e['live'] += 1
+        e['last'] = max(e['last'], s.get('mtime') or 0)
+    return sorted(by.values(), key=lambda e: e['last'], reverse=True)[:20]
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'SwarmMon/0.1'
 
@@ -223,6 +239,7 @@ class Handler(BaseHTTPRequestHandler):
                                         'agents': agents.rows() if config.AGENTS else {'session': None, 'agents': []},
                                         'board': board.load(), 'endpoints': sources.status(),
                                         'project_state': project.state(),
+                                        'projects': list_projects(),
                                         'swarm': sources.agy_swarm()})
             if path == '/api/events':
                 return self._sse()
@@ -277,6 +294,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(404, {'error': 'nothing to approve'})
                 broadcast('board', board.load())
                 return self._json(200, {'task': t, 'board': board.load()})
+            if path == '/api/project':
+                body = self._body()
+                p = str(body.get('path') or '')
+                if not p or not os.path.isdir(p):
+                    return self._json(400, {'error': 'not a folder: ' + p})
+                config.set_project(p)
+                broadcast('project', {'project': str(config.PROJECT)})
+                return self._json(200, {'project': str(config.PROJECT), 'projects': list_projects()})
             return self._json(404, {'error': 'not found'})
         except PermissionError as e:
             return self._json(403, {'error': str(e)})
@@ -327,5 +352,5 @@ def serve(port=8377, host='127.0.0.1'):
     print(f'Antigravity conversations in {config.AGY_HOME}' + ('' if config.AGY else ' (off)'))
     print(f'Vibe sessions in {config.VIBE_HOME / "logs" / "session"}' + ('' if config.VIBE else ' (off)'))
     print(f'Ollama at {config.OLLAMA_URL}; LLM proxy: {config.LLM_PROXY or "off (set SWARM_LLM_PROXY)"}')
-    print(f'Dispatching tasks in {config.PROJECT}')
+    print(f'Dispatching tasks in {config.PROJECT or "(no folder yet — pick one in the UI)"}')
     httpd.serve_forever()

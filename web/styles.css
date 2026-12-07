@@ -198,3 +198,6 @@ dialog form { margin-top: 10px; text-align: right; }
 .prow2 { padding: 2px 0; font-size: 12.5px; }
 .prow2 span + span, .prow2 span + b { margin-left: 6px; }
 .appr-btn { margin-left: 8px; padding: 0 8px; font-size: 11px; }
+.project-switch { background: transparent; border: none; color: var(--bright); font: inherit; font-weight: 700; max-width: 260px; outline: none; }
+.project-switch option { background: var(--bg2); color: var(--text); font-weight: 400; }
+.project-switch option.in-use { color: var(--green); }

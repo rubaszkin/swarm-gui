@@ -25,6 +25,8 @@ def _git(*args):
 
 
 def git_state():
+    if not config.PROJECT:
+        return {'branch': None, 'is_repo': False, 'dirty': 0, 'dirty_files': [], 'commits': []}
     branch = _git('branch', '--show-current') or _git('rev-parse', '--short', 'HEAD')
     dirty = _git('status', '--porcelain') or ''
     log = _git('log', '-5', '--oneline') or ''

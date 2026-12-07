@@ -37,7 +37,7 @@ def describe(tool):
 
 def subagents_dir():
     """Newest session folder of the project that has subagents (re-checked on every call)."""
-    if not config.AGENTS:
+    if not config.AGENTS or not config.PROJECT:
         return None
     root = config.CLAUDE_PROJECTS / config.project_slug()
     try:

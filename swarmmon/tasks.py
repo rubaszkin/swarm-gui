@@ -99,6 +99,8 @@ def add_task(prompt, agent=None, cli='claude', model=None, clis=None, session=No
         return out
     if not config.DISPATCH:
         raise PermissionError('task dispatch is off on this server (SWARM_DISPATCH=0)')
+    if not config.PROJECT:
+        raise PermissionError('pick a folder to monitor first (folder switcher in the header)')
     if not prompt or not prompt.strip():
         raise ValueError('prompt is required')
     if cli not in CLIS:

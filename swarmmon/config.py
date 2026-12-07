@@ -8,8 +8,9 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# project repository: roles (.claude/agents), STATUS/REVIEW/DB_TASKS/HANDOFF, git, task cwd
-PROJECT = os.environ.get('SWARM_PROJECT') or os.getcwd()
+# project repository: roles (.claude/agents), STATUS/REVIEW/DB_TASKS/HANDOFF, git, task cwd.
+# Empty = start independently; the user picks a folder in the UI (folder switcher).
+PROJECT = os.environ.get('SWARM_PROJECT') or ''
 # runtime data: board.json, approvals.jsonl, tasks.json, task-logs/, models.json overrides
 DATA_DIR = Path(os.environ.get('SWARM_DATA') or BASE_DIR / 'data')
 # Claude Code transcripts (~/.claude/projects)
@@ -54,12 +55,19 @@ def project_slug():
     return SLUG or re.sub(r'[^A-Za-z0-9]', '-', str(Path(PROJECT).resolve()))
 
 
+def set_project(path):
+    """Switch the watched project at runtime (the folder switcher in the UI)."""
+    global PROJECT, SLUG
+    PROJECT = str(path)
+    SLUG = ''  # re-derive from the new path
+
+
 def board_file():
     return DATA_DIR / 'board.json'
 
 
 def title():
-    return TITLE or f'{Path(PROJECT).name} swarm'
+    return TITLE or (f'{Path(PROJECT).name} swarm' if PROJECT else 'swarm monitor')
 
 
 # Windows: a console program started from pythonw.exe opens a visible console window.

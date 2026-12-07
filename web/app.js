@@ -1,7 +1,7 @@
 // Swarm Monitor frontend: a terminal-style flow diagram (lead session -> dispatch layer ->
 // subagents -> back to lead), the task board as the left rail, a session log and a command line.
 
-const state = { swarm: null, endpoints: {}, sessions: [], roster: [], tasks: [], agents: { agents: [] }, board: { tasks: [] }, project: '', projectState: null, models: null, cliModels: null };
+const state = { swarm: null, endpoints: {}, sessions: [], roster: [], tasks: [], agents: { agents: [] }, board: { tasks: [] }, project: '', projects: [], projectState: null, models: null, cliModels: null };
 const $ = (s) => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -409,6 +409,7 @@ function renderAgentsNow() {
 function renderProject() {
   const p = state.projectState;
   const el = $('#project-panel');
+  if (!state.project) { el.innerHTML = '<div class="dim">no folder selected — pick one from the folder switcher in the header</div>'; return; }
   if (!p) { el.innerHTML = '<div class="dim">no project state</div>'; return; }
   const g = p.git || {};
   const parts = [];
@@ -462,7 +463,22 @@ function renderHeader() {
     members: members.filter((m) => m.status === 'working').length };
   const wait = { tasks: state.tasks.filter((t) => t.status === 'queued').length, members: members.filter((m) => m.status === 'waiting').length };
   const nRun = run.tasks + run.agents + run.members, nWait = wait.tasks + wait.members;
-  $('#t-folder').textContent = state.project || '?';
+  const sel = $('#project-switch');
+  const cur = state.project || '';
+  const opts = (state.projects && state.projects.length ? state.projects : [{ path: cur, sessions: 0, live: 0 }]);
+  sel.innerHTML = (cur ? '' : '<option value="" selected>— pick folder —</option>') + opts.map((p) => {
+    const name = String(p.path || '').split(/[\\/]/).filter(Boolean).pop() || p.path;
+    // green dot = an LLM session is live in this folder right now
+    return `<option value="${esc(p.path)}" class="${p.live ? 'in-use' : ''}" ${p.path === cur ? 'selected' : ''}>${p.live ? '● ' : ''}${esc(name)}${p.live ? ` (${p.live} live)` : ''}</option>`;
+  }).join('');
+  sel.title = 'folders with sessions — switch the watched project';
+  sel.onchange = async () => {
+    if (!sel.value || sel.value === cur) return;
+    try {
+      await api('/api/project', { method: 'POST', body: JSON.stringify({ path: sel.value }) });
+      await refresh();
+    } catch (e) { alert(e.message); sel.value = cur; }
+  };
   $('#t-cli').textContent = s ? `${srcName(s)} · ${modelName(s.model)}` : 'no session';
   $('#t-subs').textContent = subs;
   $('#t-subs-tip').title = `${ag.length} Claude Code subagents + ${members.length} agy swarm members (coordinator not counted)`;
@@ -473,11 +489,15 @@ ${run.members} swarm members working`;
   $('#t-wait').textContent = nWait;
   $('#t-wait-tip').title = `${wait.tasks} dispatched tasks queued
 ${wait.members} swarm members waiting`;
-  const live = !!(s && s.active) || nRun > 0;
+  // the dashboard status changes only when a command from the orchestrator is on the board:
+  // a dispatched task with no role (orchestrator) that is running or queued
+  const orchCmd = state.tasks.some((t) => (t.status === 'running' || t.status === 'queued')
+    && (!t.agent || t.agent === 'orchestrator'));
+  const live = orchCmd;
   const ws = $('#work-state');
   ws.className = `work-state ${live ? 'live' : 'idle'}`;
   ws.textContent = live ? '● live' : '○ waiting';
-  ws.title = live ? 'the lead session or a subagent/task is working now' : 'nothing is working: lead idle, no running subagents or tasks';
+  ws.title = live ? 'an orchestrator command is running or queued' : 'waiting for a command from the orchestrator';
 }
 
 // ---------- token statistics (bottom panel) ----------
@@ -693,8 +713,8 @@ async function refresh() {
     const s = await api('/api/state');
     Object.assign(state, { sessions: s.sessions, roster: s.roster, tasks: s.tasks, models: s.models, project: s.project,
       agents: s.agents || { agents: [] }, board: s.board || { tasks: [] }, dispatch: s.dispatch, endpoints: s.endpoints || {},
-      projectState: s.project_state || null, swarm: s.swarm || null });
-    $('#cwd').textContent = '~/' + (s.project || '').split(/[\\/]/).filter(Boolean).pop();
+      projectState: s.project_state || null, projects: s.projects || [], swarm: s.swarm || null });
+    $('#cwd').textContent = s.project ? '~/' + s.project.split(/[\\/]/).filter(Boolean).pop() : '~ (pick a folder)';
     if (s.title) { $('#title').textContent = s.title.toUpperCase(); document.title = `${s.title} · swarm monitor`; }
     api('/api/cli-models').then((cm) => { state.cliModels = cm.models; updateModelSelect(); }).catch(() => {});
     renderRoster();
