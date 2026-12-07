@@ -18,6 +18,8 @@
       <div class="facts">
         <span title="folder this monitor watches (SWARM_PROJECT) — pick another to switch"><span class="dim">folder</span> <select id="project-switch" class="project-switch"></select></span>
         <span class="sep">·</span>
+        <span title="default model for tasks in this folder — click to change"><span class="dim">model</span> <button id="folder-model" class="model-pick">auto ▾</button></span>
+        <span class="sep">·</span>
         <span title="tool and model of the lead session"><span class="dim">cli</span> <b id="t-cli">?</b></span>
         <span class="sep">·</span>
         <span id="t-subs-tip"><span class="dim">subagents</span> <b id="t-subs" class="c-haiku">0</b></span>
@@ -78,7 +80,7 @@
     </fieldset>
 
     <fieldset class="log roster-box">
-      <legend>roster <span class="dim">· click a model to change it</span></legend>
+      <legend>swarm <span class="dim">· roles of this folder · click a model to change it (list follows the running LLM's CLI)</span></legend>
       <div id="roster"></div>
     </fieldset>
   </div>

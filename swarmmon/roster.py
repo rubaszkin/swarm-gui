@@ -41,7 +41,8 @@ def read_model_map():
         roles[k] = {**roles.get(k, {}), **_role_entry(v)}
     return {'available_models': base.get('available_models') or [],
             'tiers': base.get('tiers') or {}, 'roles': roles,
-            'default': _role_entry(base.get('default'))}
+            'default': _role_entry(base.get('default')),
+            'current': _role_entry(over.get('current'))}
 
 
 def agents_dir():
@@ -102,3 +103,17 @@ def set_role_model(role, model, cli):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
     return read_model_map()['roles'][role]
+
+
+def set_current_model(model, cli):
+    """Default model for tasks in the monitored folder when no role names one.
+    Empty model clears the override (back to auto)."""
+    path = _overrides_file()
+    data = _load(path)
+    if model and cli:
+        data['current'] = {'model': model, 'cli': cli}
+    else:
+        data.pop('current', None)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    return data.get('current') or {}

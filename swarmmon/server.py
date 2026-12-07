@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from . import agents, board, config, project, sessions, sources, tasks
-from .roster import read_roster, read_model_map, set_role_model
+from .roster import read_roster, read_model_map, set_current_model, set_role_model
 
 
 CLAUDE_MODELS = ['sonnet', 'opus', 'haiku',
@@ -294,6 +294,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(404, {'error': 'nothing to approve'})
                 broadcast('board', board.load())
                 return self._json(200, {'task': t, 'board': board.load()})
+            if path == '/api/model-current':
+                body = self._body()
+                cur = set_current_model(body.get('model'), body.get('cli'))
+                broadcast('roster', read_roster())
+                return self._json(200, {'current': cur, 'models': read_model_map()})
             if path == '/api/project':
                 body = self._body()
                 p = str(body.get('path') or '')

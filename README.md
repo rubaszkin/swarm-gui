@@ -93,7 +93,7 @@ The page is laid out like a terminal diagram, read from top to bottom:
  project          (git, STATUS / REVIEW / DB_TASKS / HANDOFF)
  session log      (latest events from every source)
  tokens           (token statistics)
- roster           (roles you can send tasks to)
+ swarm            (roles of this folder · click a model to change it)
  ~/Tenders $ swarm --role … --cli … --model … <task>  [send]   ← command line
  status line: lead · subagents · tasks · swarm · board · ollama · sessions · tokens
 ```
@@ -105,6 +105,7 @@ The page is laid out like a terminal diagram, read from top to bottom:
 | **title** | `SWARM_TITLE`, or the project folder's name |
 | **● live** (green) / **○ waiting** (brown) | Green only while a command from the orchestrator (a dispatched task with no role) is running or queued. Brown while waiting for one. |
 | **folder** | Switcher for the watched folder: every folder that has sessions, newest first; a green `●` marks folders with a live LLM session right now. Pick one to switch (`POST /api/project`) — the lead, project panel, subagents and dispatch target follow. |
+| **model** | Default model for tasks in the watched folder. Click it to pick from every model of every installed CLI (or `auto`); saved in `<data>/models.json` as `current`. Used when the chosen role names no model. |
 | **cli** | The tool and model of the main ("lead") session, e.g. `vibe · Mistral Large` |
 | **subagents** | Claude Code subagents + agy swarm members (the swarm coordinator is not counted, it is the lead) |
 | **running** | Dispatched tasks running + subagents running + swarm members working |
@@ -140,7 +141,7 @@ One card per worker, working ones first:
 |---|---|
 | **subagent** (e.g. `Explore`) | Claude Code subagents of the lead session in the last `SWARM_HOURS` hours |
 | **🐝 member** (e.g. `🐝 backend`) | agy swarm members; see [Antigravity swarm](#antigravity-swarm) |
-| **claude · folder** / **agy · folder** / **vibe · folder** | Other live sessions on this computer |
+| **claude · folder** / **agy · folder** / **vibe · folder** | Other live sessions of the current folder |
 | **task name** | Tasks you dispatched; click the card to read its log |
 
 Status line at the bottom of a card:
@@ -227,7 +228,7 @@ Where the numbers come from:
 - **Dispatched tasks:** `claude`/`agy` stream-json output; `vibe` export.json;
   `ollama`/`lms` stats; proxy API `usage`.
 
-### Roster
+### Swarm (roles)
 
 The roles you can **send tasks to**, from `<project>/.claude/agents/*.md`. Each row shows
 role, tier (design / implementation / mechanical), CLI and model. A highlighted row has
@@ -247,7 +248,7 @@ for that role uses it.
 1. Pick a **role** (or `orchestrator` = no role).
 2. Tick one or more **CLIs**. With several ticked, the same task goes to each of them as
    separate tasks, which is handy to compare models.
-3. Pick a **model**, or keep `auto` (the role's model from the roster, else the CLI's default).
+3. Pick a **model**, or keep `auto` (the role's model from the roster, else the folder's default model, else the CLI's default).
 4. Type the task and press **Enter**.
 
 The task runs in the project folder (`SWARM_PROJECT`). Its output and tokens are saved
@@ -267,7 +268,7 @@ under `<data>/`.
 ### Status line (very bottom)
 
 Lead state · subagents running/total · tasks running/queued · swarm members working ·
-board items to approve · Ollama models loaded · proxy up/down · **sessions** (click: list
+board items to approve · Ollama models loaded · proxy up/down · **sessions** (click: list sessions of the current folder)
 and resume sessions) · **tokens** (click: per-task token table).
 
 ---
@@ -375,6 +376,7 @@ python swarm_monitor.py board approvals [--pending]
 | POST | `/api/models` | Change a role's CLI/model |
 | POST | `/api/board/approve` | `{id}` approves a waiting board item once |
 | POST | `/api/project` | `{path}` switches the monitored folder at runtime (the folder switcher) |
+| POST | `/api/model-current` | `{model, cli}` sets the folder's default model (empty = auto) |
 
 All POSTs require `X-Swarm-Token` (see [Security model](#security-model)).
 

@@ -67,14 +67,17 @@ function renderLegend() {
 const srcName = (s) => ({ agy: 'antigravity', claude: 'claude code', vibe: 'vibe' }[(s && s.source) || 'claude'] || 'claude code');
 const srcTag = (s) => ({ agy: 'agy', claude: 'claude', vibe: 'vibe' }[(s && s.source) || 'claude'] || 'claude');
 const sessTok = (s) => (s.tokens_known === false ? `${s.messages} prompts` : `${fmtTok(s.total_tokens)} tok`);
-// other live sessions (any tool) run beside the lead: shown as cards in the fan
+// other live sessions of the current folder run beside the lead: shown as cards in the fan
 function swarmConvs() { return new Set(((state.swarm && state.swarm.members) || []).map((m) => m.conversation_id)); }
-function peerSessions() { const l = leadSession(), sw = swarmConvs(); return state.sessions.filter((x) => x.active && x !== l && !sw.has(x.session)); }
+// when a folder is selected, everything session-derived is scoped to it
+const inProject = (s) => !state.project || samePath(s.cwd || s.project, state.project);
+const projectSessions = () => state.sessions.filter(inProject);
+function peerSessions() { const l = leadSession(), sw = swarmConvs(); return projectSessions().filter((x) => x.active && x !== l && !sw.has(x.session)); }
 function leadSession() {
   const proj = (state.project || '').toLowerCase().replace(/[\\/]+$/, '');
   const mine = (s) => (s.cwd || s.project || '').toLowerCase().replace(/[\\/]+$/, '') === proj;
-  return state.sessions.find((s) => s.active && mine(s)) || state.sessions.find((s) => s.active)
-    || state.sessions.find(mine) || state.sessions[0] || null;
+  if (proj) return state.sessions.find((s) => s.active && mine(s)) || state.sessions.find(mine) || null;
+  return state.sessions.find((s) => s.active) || state.sessions[0] || null;
 }
 
 function renderLead() {
@@ -433,7 +436,7 @@ function renderStatus() {
   const run = state.tasks.filter((t) => t.status === 'running').length;
   const q = state.tasks.filter((t) => t.status === 'queued').length;
   const pending = (state.board.tasks || []).filter((t) => t.approve && !t.approved && t.status === 'waiting').length;
-  const live = state.sessions.filter((s) => s.active).length;
+  const live = projectSessions().filter((s) => s.active).length;
   const tok = state.tasks.reduce((a, t) => a + taskTok(t), 0);
   const s = leadSession();
   const fam = s ? family(s.model, s.source) : 'gray';
@@ -446,7 +449,7 @@ function renderStatus() {
     <span>board <b class="c-opus">[${pending} to approve]</b></span>
     ${o ? `<span>ollama <b class="${o.up ? 'c-teal' : 'dim'}">[${o.up ? o.loaded.length + ' loaded' : 'down'}]</b></span>` : ''}
     ${px && px.configured ? `<span>proxy <b class="${px.up ? 'c-gray' : 'c-red'}">[${px.up ? 'up' : 'down'}]</b></span>` : ''}
-    <a id="lnk-sessions">sessions <b class="c-text">[${live}/${state.sessions.length}]</b></a>
+    <a id="lnk-sessions">sessions <b class="c-text">[${live}/${projectSessions().length}]</b></a>
     <a id="lnk-tokens">tokens <b class="c-sonnet">[${fmtTok(tok)}]</b></a>`;
   $('#lnk-sessions').onclick = () => openSessionDialog(s && s.session);
   $('#lnk-tokens').onclick = () => { renderTokens(); $('#tasks-dialog').showModal(); };
@@ -471,6 +474,12 @@ function renderHeader() {
     // green dot = an LLM session is live in this folder right now
     return `<option value="${esc(p.path)}" class="${p.live ? 'in-use' : ''}" ${p.path === cur ? 'selected' : ''}>${p.live ? '● ' : ''}${esc(name)}${p.live ? ` (${p.live} live)` : ''}</option>`;
   }).join('');
+  const cur0 = (state.models && state.models.current) || null;
+  const fm = $('#folder-model');
+  fm.textContent = cur0 && cur0.model ? `${cur0.model} ▾` : 'auto ▾';
+  fm.className = `model-pick c-${family(cur0 && cur0.model, cur0 && cur0.cli)}`;
+  fm.title = cur0 ? `default model for this folder: ${cur0.model} (${cur0.cli}) — click to change` : 'default model for this folder: auto — click to change';
+  fm.onclick = (e) => { e.stopPropagation(); showCurrentModelMenu(fm); };
   sel.title = 'folders with sessions — switch the watched project';
   sel.onchange = async () => {
     if (!sel.value || sel.value === cur) return;
@@ -516,8 +525,8 @@ function tokenRows() {
     seen.add(m.conversation_id);
     rows.push({ name: `🐝 ${m.name}`, grp: m.role === 'coordinator' ? 'swarm lead' : 'swarm', fam: 'gemini', model: modelName(m.model_name || m.model), u: uAdd(ZERO(), m.usage), tip: `${m.usage.calls} model calls · ${m.conversation_id}` });
   }
-  for (const p of state.sessions.filter((x) => x.active && !seen.has(x.session))) sess(p, 'live');
-  const older = state.sessions.filter((x) => !seen.has(x.session) && samePath(x.cwd || x.project, state.project));
+  for (const p of projectSessions().filter((x) => x.active && !seen.has(x.session))) sess(p, 'live');
+  const older = projectSessions().filter((x) => !seen.has(x.session) && samePath(x.cwd || x.project, state.project));
   if (older.length) rows.push({ name: `${older.length} earlier sessions`, grp: 'this folder', fam: 'gray', model: '', u: older.reduce((a, x) => uAdd(a, x.usage), ZERO()), tip: older.map((x) => `${x.session.slice(0, 8)} ${modelName(x.model)} ${fmtTok(x.total_tokens)}`).join('\n') });
   const byCli = {};
   for (const t of state.tasks) (byCli[t.cli] = byCli[t.cli] || { n: 0, u: ZERO(), model: t.model }).n++, uAdd(byCli[t.cli].u, t.tokens);
@@ -572,8 +581,11 @@ function showModelMenu(anchor, role) {
   modelMenu = document.createElement('div');
   modelMenu.className = 'model-menu';
   const groups = state.cliModels || {};
+  // the running LLM's CLI first, so its models are the top of the list
+  const leadCli = leadSession() && leadSession().source;
+  const ordered = leadCli ? [leadCli, ...CLI_LIST.filter((c) => c !== leadCli)] : CLI_LIST;
   let html = `<div class="mm-title">model for ${esc(role)}</div>`;
-  for (const cli of CLI_LIST) {
+  for (const cli of ordered) {
     const models = groups[cli] || [];
     if (!models.length) continue;
     html += `<div class="mm-group">${cli}</div>` + models.map((m) => `<button class="mm-item ${m === current && cli === r.cli ? 'current' : ''}" data-model="${esc(m)}" data-cli="${cli}">${esc(m)}${m === current && cli === r.cli ? ' ✓' : ''}</button>`).join('');
@@ -592,6 +604,38 @@ function showModelMenu(anchor, role) {
     } catch (e2) { alert(e2.message); }
   }));
 }
+// model menu for the folder's default model (header "model" button)
+function showCurrentModelMenu(anchor) {
+  closeModelMenu();
+  const cur = (state.models && state.models.current) || {};
+  modelMenu = document.createElement('div');
+  modelMenu.className = 'model-menu';
+  const groups = state.cliModels || {};
+  let html = `<div class="mm-title">default model for ${esc((state.project || '').split(/[\\/]/).pop() || 'this folder')}</div>`;
+  html += `<button class="mm-item ${!cur.model ? 'current' : ''}" data-model="" data-cli="">auto (role / CLI default)${!cur.model ? ' ✓' : ''}</button>`;
+  const leadCli = leadSession() && leadSession().source;
+  const ordered = leadCli ? [leadCli, ...CLI_LIST.filter((c) => c !== leadCli)] : CLI_LIST;
+  for (const cli of ordered) {
+    const models = groups[cli] || [];
+    if (!models.length) continue;
+    html += `<div class="mm-group">${cli}</div>` + models.map((m) => `<button class="mm-item ${m === cur.model && cli === cur.cli ? 'current' : ''}" data-model="${esc(m)}" data-cli="${cli}">${esc(m)}${m === cur.model && cli === cur.cli ? ' ✓' : ''}</button>`).join('');
+  }
+  modelMenu.innerHTML = html;
+  document.body.appendChild(modelMenu);
+  const rect = anchor.getBoundingClientRect();
+  modelMenu.style.left = Math.min(rect.left, window.innerWidth - 280) + 'px';
+  modelMenu.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - modelMenu.offsetHeight - 8)) + 'px';
+  modelMenu.querySelectorAll('.mm-item').forEach((b) => (b.onclick = async () => {
+    closeModelMenu();
+    try {
+      const res = await api('/api/model-current', { method: 'POST', body: JSON.stringify({ model: b.dataset.model || null, cli: b.dataset.cli || null }) });
+      state.models = res.models;
+      renderHeader();
+      updateModelSelect();
+    } catch (e2) { alert(e2.message); }
+  }));
+}
+
 function closeModelMenu() { if (modelMenu) { modelMenu.remove(); modelMenu = null; } }
 document.addEventListener('click', (e) => { if (modelMenu && !modelMenu.contains(e.target)) closeModelMenu(); });
 
@@ -603,7 +647,8 @@ let modelTouched = false, modelKey = '';
 function updateModelSelect() {
   const sel = $('#task-model');
   const clis = checkedClis();
-  const first = clis[0] || 'vibe';
+  // default CLI follows the running LLM (the lead session's tool), not a fixed one
+  const first = clis[0] || (leadSession() && leadSession().source) || 'vibe';
   const roleName = $('#task-agent').value;
   const key = `${first}|${roleName}`;
   if (key !== modelKey) { modelTouched = false; modelKey = key; }
@@ -611,7 +656,9 @@ function updateModelSelect() {
   const list = (state.cliModels && state.cliModels[first]) || (state.models && first === 'vibe' ? state.models.available_models || [] : []);
   const prev = sel.value;
   const roleModel = role && (role.run_model || role.mistral);
-  const suggested = roleModel && (role.cli || 'vibe') === first ? roleModel : '';
+  const cur = (state.models && state.models.current) || {};
+  const curModel = cur.model && cur.cli === first ? cur.model : '';
+  const suggested = roleModel && (role.cli || 'vibe') === first ? roleModel : curModel;
   const want = modelTouched && (prev === '' || list.includes(prev)) ? prev : suggested;
   sel.innerHTML = '<option value="">auto</option>' + list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
   sel.value = list.includes(want) ? want : '';
@@ -643,7 +690,7 @@ function openSessionDialog(preselect) { pickedSession = preselect || null; rende
 function renderSessionList() {
   const el = $('#session-list');
   el.innerHTML = '';
-  for (const s of state.sessions) {
+  for (const s of projectSessions()) {
     const row = document.createElement('div');
     row.className = 'session-row' + (s.session === pickedSession ? ' picked' : '');
     row.innerHTML = `<span class="${s.active ? 'c-green' : 'dim'}">${s.active ? '●' : '○'}</span>
@@ -654,7 +701,7 @@ function renderSessionList() {
     row.addEventListener('click', () => { pickedSession = s.session; renderSessionList(); });
     el.appendChild(row);
   }
-  const s = state.sessions.find((x) => x.session === pickedSession);
+  const s = projectSessions().find((x) => x.session === pickedSession);
   $('#session-run').hidden = !s;
   if (s) $('#session-cli').value = srcTag(s); // a conversation resumes only in its own tool
   if (s) $('#session-run-title').textContent = `run in ${s.project} · ${s.session.slice(0, 8)}… (${s.model || 'unknown model'})`;

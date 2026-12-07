@@ -555,6 +555,8 @@ def agy_swarm():
         mtime = max(members.stat().st_mtime, board.stat().st_mtime if board.is_file() else 0)
         ws = (convs.get(sd.parent.parent.name) or {}).get('ws') or ''
         cands.append((_same_path(ws, config.PROJECT) if ws else False, mtime, sd, ws))
+    if config.PROJECT:  # a folder is selected: only its own swarm, never an unrelated one
+        cands = [c for c in cands if c[0]]
     if not cands:
         return None
     _, mtime, sd, ws = max(cands, key=lambda c: (c[0], c[1]))
