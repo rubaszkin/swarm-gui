@@ -57,7 +57,7 @@ function renderLegend() {
   if (lead) add(family(lead.model, lead.source), `${modelName(lead.model).toLowerCase()} · lead (${srcName(lead)})`);
   for (const p of peerSessions()) add(family(p.model, p.source), `${modelName(p.model).toLowerCase()} · ${srcName(p)}`);
   for (const a of state.agents.agents || []) add(family(a.model), `${modelName(a.model).toLowerCase()} · subagents`);
-  for (const t of state.tasks) add(family(t.model, t.cli), `${t.cli} · dispatch`);
+  for (const t of projectTasks()) add(family(t.model, t.cli), `${t.cli} · dispatch`);
   if (state.swarm) add('gemini', `agy swarm · ${state.swarm.members.length} members`);
   add('opus', 'board · approvals');
   $('#legend').innerHTML = [...seen].map(([cls, label]) => `<span><i class="sq" style="background:var(--${cls === 'green' ? 'green' : cls})"></i>${esc(label)}</span>`).join('');
@@ -69,9 +69,11 @@ const srcTag = (s) => ({ agy: 'agy', claude: 'claude', vibe: 'vibe' }[(s && s.so
 const sessTok = (s) => (s.tokens_known === false ? `${s.messages} prompts` : `${fmtTok(s.total_tokens)} tok`);
 // other live sessions of the current folder run beside the lead: shown as cards in the fan
 function swarmConvs() { return new Set(((state.swarm && state.swarm.members) || []).map((m) => m.conversation_id)); }
-// when a folder is selected, everything session-derived is scoped to it
+// when a folder is selected, everything session- and task-derived is scoped to it
 const inProject = (s) => !state.project || samePath(s.cwd || s.project, state.project);
 const projectSessions = () => state.sessions.filter(inProject);
+const taskInProject = (t) => !state.project || !t.project || samePath(t.project, state.project);
+const projectTasks = () => state.tasks.filter(taskInProject);
 function peerSessions() { const l = leadSession(), sw = swarmConvs(); return projectSessions().filter((x) => x.active && x !== l && !sw.has(x.session)); }
 function leadSession() {
   const proj = (state.project || '').toLowerCase().replace(/[\\/]+$/, '');
@@ -111,10 +113,10 @@ function endpointLine() {
   return parts.length ? `<div class="foot endpoints">${parts.join(' <span class="dim">·</span> ')}</div>` : '';
 }
 function renderLayer() {
-  const total = state.tasks.length;
-  const count = (st) => state.tasks.filter((t) => t.status === st).length;
+  const total = projectTasks().length;
+  const count = (st) => projectTasks().filter((t) => t.status === st).length;
   const rows = CLI_LIST.map((cli) => {
-    const list = state.tasks.filter((t) => t.cli === cli);
+    const list = projectTasks().filter((t) => t.cli === cli);
     const run = list.filter((t) => t.status === 'running').length;
     const fam = family(list[0] && list[0].model, cli);
     const share = total ? list.length / total : 0;
@@ -135,9 +137,9 @@ function renderLayer() {
 // ---------- dispatch-layer alerts (right side): errors + warnings ----------
 function renderAlerts() {
   const el = $('#alerts');
-  const errs = state.tasks.filter((t) => t.status === 'error');
+  const errs = projectTasks().filter((t) => t.status === 'error');
   const now = Date.now();
-  const warns = state.tasks.filter((t) => t.status === 'queued' && t.created_at
+  const warns = projectTasks().filter((t) => t.status === 'queued' && t.created_at
     && now - new Date(t.created_at).getTime() > 5 * 60e3);
   if (!errs.length && !warns.length) { el.hidden = true; return; }
   el.hidden = false;
@@ -173,7 +175,7 @@ function fanItems() {
       model: p.model, fam: family(p.model, p.source), what: p.task || p.last_event || '', tip: `${p.project}\n${p.session}\n${p.last_event || ''}`,
       status: 'running', size: p.total_tokens || p.messages, sizeLabel: sessTok(p), sub: `live session · ${srcName(p)}` });
   }
-  for (const t of state.tasks.filter((x) => x.status === 'running' || x.status === 'queued')) {
+  for (const t of projectTasks().filter((x) => x.status === 'running' || x.status === 'queued')) {
     items.push({ kind: 'task', id: t.id, name: t.agent || 'orchestrator', model: t.model || t.cli, fam: family(t.model, t.cli),
       what: t.prompt, tip: t.prompt, status: t.status, size: taskTok(t), sizeLabel: fmtTok(taskTok(t)), sub: `${t.cli} · ${t.status}` });
   }
@@ -214,7 +216,7 @@ function renderBack() {
   const fam = s ? family(s.model, s.source) : 'gray';
   const waiting = (state.board.tasks || []).filter((t) => t.status === 'waiting');
   const pending = waiting.filter((t) => t.approve && !t.approved);
-  const done = state.tasks.filter((t) => t.status === 'done').length + (state.agents.agents || []).filter((a) => a.status === 'done').length;
+  const done = projectTasks().filter((t) => t.status === 'done').length + (state.agents.agents || []).filter((a) => a.status === 'done').length;
   const el = $('#back');
   el.className = `box back f-${fam}`;
   el.innerHTML = `<div class="hd c-${fam}">back to ${esc(s ? modelName(s.model) : 'lead')} · lead</div>
@@ -348,7 +350,7 @@ function drawWires() {
 
   const lead = r($('#lead')), layer = r($('#layer')), del = r($('#delegate')), back = r($('#back'));
   const cards = [...document.querySelectorAll('#fan > .card')].map(r);
-  const busy = state.tasks.some((t) => t.status === 'running') || (state.agents.agents || []).some((a) => a.status === 'running');
+  const busy = projectTasks().some((t) => t.status === 'running') || (state.agents.agents || []).some((a) => a.status === 'running');
 
   const top = $('#rail-top'), bottom = $('#rail-bottom'), rail = r($('#rail'));
   const stacked = rail.r > lead.l; // narrow screen: rail above the flow, no side wires
@@ -388,7 +390,7 @@ function renderLog() {
       rows.push({ at: parseTs(ev.at), who: a.type || 'subagent', fam: family(a.model), text: `${ev.tool}  ${ev.detail || ''}`, meta: a.desc });
     }
   }
-  for (const t of state.tasks) {
+  for (const t of projectTasks()) {
     const who = t.agent || t.cli, fam = family(t.model, t.cli);
     rows.push({ at: parseTs(t.created_at), who, fam, text: `queued · ${t.prompt}`, meta: `${t.cli}${t.model ? ' · ' + t.model : ''}`, task: t.id });
     if (t.started_at) rows.push({ at: parseTs(t.started_at), who, fam, text: `started → ${t.cli}`, meta: t.model || '', task: t.id });
@@ -452,11 +454,11 @@ function renderProject() {
 // ---------- status line ----------
 function renderStatus() {
   const ag = state.agents.agents || [];
-  const run = state.tasks.filter((t) => t.status === 'running').length;
-  const q = state.tasks.filter((t) => t.status === 'queued').length;
+  const run = projectTasks().filter((t) => t.status === 'running').length;
+  const q = projectTasks().filter((t) => t.status === 'queued').length;
   const pending = (state.board.tasks || []).filter((t) => t.approve && !t.approved && t.status === 'waiting').length;
   const live = projectSessions().filter((s) => s.active).length;
-  const tok = state.tasks.reduce((a, t) => a + taskTok(t), 0);
+  const tok = projectTasks().reduce((a, t) => a + taskTok(t), 0);
   const s = leadSession();
   const fam = s ? family(s.model, s.source) : 'gray';
   const o = state.endpoints.ollama, px = state.endpoints.proxy;
@@ -483,9 +485,9 @@ function renderHeader() {
   const ag = state.agents.agents || [];
   const members = ((state.swarm && state.swarm.members) || []).filter((m) => m.role !== 'coordinator' && m.status !== 'killed');
   const subs = ag.length + members.length;
-  const run = { tasks: state.tasks.filter((t) => t.status === 'running').length, agents: ag.filter((a) => a.status === 'running').length,
+  const run = { tasks: projectTasks().filter((t) => t.status === 'running').length, agents: ag.filter((a) => a.status === 'running').length,
     members: members.filter((m) => m.status === 'working').length };
-  const wait = { tasks: state.tasks.filter((t) => t.status === 'queued').length, members: members.filter((m) => m.status === 'waiting').length };
+  const wait = { tasks: projectTasks().filter((t) => t.status === 'queued').length, members: members.filter((m) => m.status === 'waiting').length };
   const nRun = run.tasks + run.agents + run.members, nWait = wait.tasks + wait.members;
   const sel = $('#project-switch');
   const cur = state.project || '';
@@ -523,7 +525,7 @@ ${run.members} swarm members working`;
 ${wait.members} swarm members waiting`;
   // the dashboard status changes only when a command from the orchestrator is on the board:
   // a dispatched task with no role (orchestrator) that is running or queued
-  const orchCmd = state.tasks.some((t) => (t.status === 'running' || t.status === 'queued')
+  const orchCmd = projectTasks().some((t) => (t.status === 'running' || t.status === 'queued')
     && (!t.agent || t.agent === 'orchestrator'));
   const live = orchCmd;
   const ws = $('#work-state');
@@ -558,7 +560,7 @@ function tokenRows() {
   const older = projectSessions().filter((x) => !seen.has(x.session) && samePath(x.cwd || x.project, state.project));
   if (older.length) rows.push({ name: `${older.length} earlier sessions`, grp: 'this folder', fam: 'gray', model: '', u: older.reduce((a, x) => uAdd(a, x.usage), ZERO()), tip: older.map((x) => `${x.session.slice(0, 8)} ${modelName(x.model)} ${fmtTok(x.total_tokens)}`).join('\n') });
   const byCli = {};
-  for (const t of state.tasks) (byCli[t.cli] = byCli[t.cli] || { n: 0, u: ZERO(), model: t.model }).n++, uAdd(byCli[t.cli].u, t.tokens);
+  for (const t of projectTasks()) (byCli[t.cli] = byCli[t.cli] || { n: 0, u: ZERO(), model: t.model }).n++, uAdd(byCli[t.cli].u, t.tokens);
   for (const [cli, v] of Object.entries(byCli)) rows.push({ name: `${v.n} task${v.n > 1 ? 's' : ''} · ${cli}`, grp: 'dispatch', fam: family(v.model, cli), model: '', u: v.u, tip: '' });
   return rows.filter((r) => uTot(r.u) > 0);
 }
@@ -586,7 +588,7 @@ function renderTokenStats() {
 
 // ---------- roster ----------
 function renderRoster() {
-  const busy = new Set(state.tasks.filter((t) => t.status === 'running' && t.agent).map((t) => t.agent));
+  const busy = new Set(projectTasks().filter((t) => t.status === 'running' && t.agent).map((t) => t.agent));
   // agents defined for the current folder, per tool — or a clear "none defined" message
   const ad = state.agentsDefined || { claude: [], vibe: [], agy: [] };
   const n = (ad.claude || []).length + (ad.vibe || []).length + (ad.agy || []).length;
@@ -762,7 +764,7 @@ $('#btn-session-run').addEventListener('click', async () => {
 
 function renderTokens() {
   const tot = { input: 0, output: 0, cache_read: 0, cache_creation: 0 };
-  $('#tok-body').innerHTML = state.tasks.slice().reverse().map((t) => {
+  $('#tok-body').innerHTML = projectTasks().slice().reverse().map((t) => {
     for (const k in tot) tot[k] += t.tokens[k];
     return `<tr><td>${esc(t.id.slice(0, 8))} <span class="dim">${esc(t.prompt.slice(0, 36))}</span></td>
       <td>${esc(t.agent || 'orchestrator')}</td><td>${esc(t.cli)}${t.model ? ' · ' + esc(t.model) : ''}</td><td>${esc(t.status)}</td>
@@ -771,7 +773,7 @@ function renderTokens() {
       <td><button class="tbtn" data-log="${t.id}">log</button>${t.status === 'running' ? ` <button class="tbtn" data-stop="${t.id}">stop</button>` : ''}</td></tr>`;
   }).join('');
   const grand = tot.input + tot.output + tot.cache_read + tot.cache_creation;
-  $('#tok-foot').innerHTML = `<tr><td>total (${state.tasks.length})</td><td></td><td></td><td></td><td>${fmtTok(tot.input)}</td><td>${fmtTok(tot.output)}</td><td>${fmtTok(tot.cache_read)}</td><td>${fmtTok(tot.cache_creation)}</td><td>${fmtTok(grand)}</td><td></td></tr>`;
+  $('#tok-foot').innerHTML = `<tr><td>total (${projectTasks().length})</td><td></td><td></td><td></td><td>${fmtTok(tot.input)}</td><td>${fmtTok(tot.output)}</td><td>${fmtTok(tot.cache_read)}</td><td>${fmtTok(tot.cache_creation)}</td><td>${fmtTok(grand)}</td><td></td></tr>`;
   document.querySelectorAll('#tok-body [data-log]').forEach((b) => (b.onclick = () => showLog(b.dataset.log)));
   document.querySelectorAll('#tok-body [data-stop]').forEach((b) => (b.onclick = async () => {
     try { await api(`/api/tasks/${b.dataset.stop}/stop`, { method: 'POST' }); refresh(); } catch (e) { alert(e.message); }
@@ -781,7 +783,7 @@ function renderTokens() {
 async function showLog(id) {
   try {
     const { log } = await api(`/api/tasks/${id}/log`);
-    const t = state.tasks.find((x) => x.id === id);
+    const t = projectTasks().find((x) => x.id === id);
     $('#log-title').textContent = `task ${id}${t ? ' · ' + (t.agent || 'orchestrator') + ' · ' + t.cli + ' · ' + t.status : ''}`;
     $('#log-body').textContent = log || '(empty)';
     $('#log-dialog').showModal();

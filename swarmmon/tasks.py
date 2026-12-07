@@ -126,6 +126,7 @@ def add_task(prompt, agent=None, cli='claude', model=None, clis=None, session=No
         'model': model,                # model alias passed as --model (e.g. Mistral via vibe)
         'session': session,            # claude session id to resume, if any
         'status': 'queued',
+        'project': str(config.PROJECT),  # folder this task runs in; UI scopes by it
         'created_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
         'started_at': None,
         'finished_at': None,
