@@ -20,7 +20,7 @@ CLAUDE_MODELS = ['sonnet', 'opus', 'haiku',
 def _vibe_catalog():
     """All model ids known to vibe's catalog cache, plus the registered (working) aliases."""
     try:
-        with open(os.path.expanduser(r'~\.vibe\model_catalog_cache.json'), encoding='utf-8') as fh:
+        with open(config.VIBE_HOME / 'model_catalog_cache.json', encoding='utf-8') as fh:
             import re
             s = fh.read()
         ids = sorted(set(re.findall(r'"([a-z0-9]+(?:-[a-z0-9]+)+)"', s)))
@@ -135,6 +135,19 @@ def start_watcher():
     threading.Thread(target=_watcher_loop, daemon=True).start()
 
 
+def agents_defined():
+    """Which agents exist for the monitored folder, per tool: claude roles, vibe agents, agy swarm members."""
+    out = {'claude': [r['name'] for r in read_roster()], 'vibe': [], 'agy': []}
+    try:
+        out['vibe'] = sorted(p.stem for p in (config.VIBE_HOME / 'agents').glob('*.toml') if p.is_file())
+    except OSError:
+        pass
+    sw = sources.agy_swarm()
+    if sw:
+        out['agy'] = sorted(m['name'] for m in sw.get('members', []))
+    return out
+
+
 def list_projects():
     """Folders that have sessions, newest activity first — the folder switcher's options."""
     ss, _ = all_sessions()
@@ -240,6 +253,7 @@ class Handler(BaseHTTPRequestHandler):
                                         'board': board.load(), 'endpoints': sources.status(),
                                         'project_state': project.state(),
                                         'projects': list_projects(),
+                                        'agents_defined': agents_defined(),
                                         'swarm': sources.agy_swarm()})
             if path == '/api/events':
                 return self._sse()
@@ -302,8 +316,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/project':
                 body = self._body()
                 p = str(body.get('path') or '')
-                if not p or not os.path.isdir(p):
-                    return self._json(400, {'error': 'not a folder: ' + p})
+                # only folders that actually have sessions (the switcher's list) plus the
+                # folder the server was started with — never an arbitrary host directory
+                allowed = {x['path'] for x in list_projects()}
+                if config.INITIAL_PROJECT:
+                    allowed.add(config.INITIAL_PROJECT)
+                if p not in allowed or not os.path.isdir(p):
+                    return self._json(400, {'error': 'folder not watched: ' + p})
                 config.set_project(p)
                 broadcast('project', {'project': str(config.PROJECT)})
                 return self._json(200, {'project': str(config.PROJECT), 'projects': list_projects()})

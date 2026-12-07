@@ -43,7 +43,7 @@ body { padding-bottom: 76px; }
 .c-opus-b { border-color: var(--opus); }
 .center { text-align: center; }
 
-.diagram { position: relative; display: grid; grid-template-columns: 250px 1fr; gap: 0 60px; padding: 22px 0 26px; }
+.diagram { position: relative; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 0 60px; padding: 22px 0 26px; }
 .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; overflow: visible; }
 
 /* left rail */
@@ -201,3 +201,13 @@ dialog form { margin-top: 10px; text-align: right; }
 .project-switch { background: transparent; border: none; color: var(--bright); font: inherit; font-weight: 700; max-width: 260px; outline: none; }
 .project-switch option { background: var(--bg2); color: var(--text); font-weight: 400; }
 .project-switch option.in-use { color: var(--green); }
+.alerts { border-left: 3px solid var(--red); }
+.alerts:has(.alrow.warn):not(:has(.alrow.err)) { border-left-color: var(--yellow); }
+.alrow { padding: 2px 0; font-size: 12.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alrow:hover { background: var(--bg2); }
+.alerts { align-self: start; width: 300px; padding: 10px 12px; }
+/* alerts tab pinned to the right edge of the screen */
+.alerts { position: fixed; right: 10px; top: 120px; width: 300px; max-height: 62vh; overflow: auto;
+  z-index: 20; background: var(--bg); box-shadow: 0 4px 24px rgba(0,0,0,.5); border: 1.5px solid var(--line); border-right: 3px solid var(--red); border-radius: 6px; padding: 10px 12px; }
+.alerts:has(.alrow.warn):not(:has(.alrow.err)) { border-right-color: var(--yellow); }
+@media (max-width: 1250px) { .alerts { position: static; width: auto; max-height: none; margin: 0 0 14px; box-shadow: none; } }

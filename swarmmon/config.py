@@ -22,7 +22,13 @@ AGENTS = os.environ.get('SWARM_AGENTS', '1') != '0'
 # allow starting CLI tasks from the page (off in Docker: no CLIs in the image)
 DISPATCH = os.environ.get('SWARM_DISPATCH', '1') != '0'
 # show subagents active within N hours
-HOURS = int(os.environ.get('SWARM_HOURS') or 12)
+try:
+    HOURS = int(os.environ.get('SWARM_HOURS') or 12)
+except ValueError:
+    HOURS = 12
+# the folder the process was started with (CLI --project / SWARM_PROJECT); the folder
+# switcher may change PROJECT at runtime, this one stays
+INITIAL_PROJECT = PROJECT
 TITLE = os.environ.get('SWARM_TITLE') or ''
 # extra host names the page may be opened under (comma list); localhost names always allowed
 ALLOWED_HOSTS = {h.strip().lower() for h in (os.environ.get('SWARM_ALLOWED_HOSTS') or '').split(',') if h.strip()}
@@ -67,7 +73,7 @@ def board_file():
 
 
 def title():
-    return TITLE or (f'{Path(PROJECT).name} swarm' if PROJECT else 'swarm monitor')
+    return TITLE or (Path(PROJECT).name if PROJECT else 'swarm monitor')
 
 
 # Windows: a console program started from pythonw.exe opens a visible console window.

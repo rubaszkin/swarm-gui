@@ -132,6 +132,25 @@ function renderLayer() {
     ${endpointLine()}`;
 }
 
+// ---------- dispatch-layer alerts (right side): errors + warnings ----------
+function renderAlerts() {
+  const el = $('#alerts');
+  const errs = state.tasks.filter((t) => t.status === 'error');
+  const now = Date.now();
+  const warns = state.tasks.filter((t) => t.status === 'queued' && t.created_at
+    && now - new Date(t.created_at).getTime() > 5 * 60e3);
+  if (!errs.length && !warns.length) { el.hidden = true; return; }
+  el.hidden = false;
+  $('#alerts-n').textContent = `${errs.length} err · ${warns.length} warn`;
+  $('#alerts-warn-hd').textContent = warns.length ? '· WARNINGS' : '';
+  const row = (t, kind) => `<div class="alrow ${kind}" data-task="${t.id}" title="${esc(t.prompt || '')}">
+    <span class="${kind === 'err' ? 'c-red' : 'c-yellow'}">${kind === 'err' ? '✕' : '⚠'}</span>
+    <span class="c-${family(t.model, t.cli)}">${esc(t.cli)}</span>
+    <span>${esc((t.error || `queued ${fmtDur(Math.round((now - new Date(t.created_at).getTime()) / 1000))} — ${t.prompt || ''}`).slice(0, 90))}</span></div>`;
+  $('#alerts-body').innerHTML = errs.map((t) => row(t, 'err')).join('') + warns.map((t) => row(t, 'warn')).join('');
+  el.querySelectorAll('[data-task]').forEach((r) => (r.onclick = () => showLog(r.dataset.task)));
+}
+
 // ---------- subagent fan-out ----------
 function fanItems() {
   const items = [];
@@ -457,6 +476,8 @@ function renderStatus() {
 }
 
 // ---------- header: folder, main CLI, subagents, running / waiting work ----------
+let switchedAt = 0; // timestamp of the last folder switch (shows "switching…" briefly)
+
 function renderHeader() {
   const s = leadSession();
   const ag = state.agents.agents || [];
@@ -485,7 +506,9 @@ function renderHeader() {
     if (!sel.value || sel.value === cur) return;
     try {
       await api('/api/project', { method: 'POST', body: JSON.stringify({ path: sel.value }) });
-      await refresh();
+      switchedAt = Date.now();
+      setTimeout(() => renderAll(), 4200); // clear the "switching…" state even if no data arrives
+      await refresh(); // queued after any in-flight poll, so the new folder's state lands last
     } catch (e) { alert(e.message); sel.value = cur; }
   };
   $('#t-cli').textContent = s ? `${srcName(s)} · ${modelName(s.model)}` : 'no session';
@@ -504,9 +527,15 @@ ${wait.members} swarm members waiting`;
     && (!t.agent || t.agent === 'orchestrator'));
   const live = orchCmd;
   const ws = $('#work-state');
-  ws.className = `work-state ${live ? 'live' : 'idle'}`;
-  ws.textContent = live ? '● live' : '○ waiting';
-  ws.title = live ? 'an orchestrator command is running or queued' : 'waiting for a command from the orchestrator';
+  if (Date.now() - switchedAt < 4000) { // just switched folder: say so instead of a bare "waiting"
+    ws.className = 'work-state idle';
+    ws.textContent = '◌ switching…';
+    ws.title = 'folder switched — loading its state';
+  } else {
+    ws.className = `work-state ${live ? 'live' : 'idle'}`;
+    ws.textContent = live ? '● live' : '○ waiting';
+    ws.title = live ? 'an orchestrator command is running or queued' : 'waiting for a command from the orchestrator';
+  }
 }
 
 // ---------- token statistics (bottom panel) ----------
@@ -558,13 +587,28 @@ function renderTokenStats() {
 // ---------- roster ----------
 function renderRoster() {
   const busy = new Set(state.tasks.filter((t) => t.status === 'running' && t.agent).map((t) => t.agent));
-  $('#roster').innerHTML = state.roster.map((r) => {
+  // agents defined for the current folder, per tool — or a clear "none defined" message
+  const ad = state.agentsDefined || { claude: [], vibe: [], agy: [] };
+  const n = (ad.claude || []).length + (ad.vibe || []).length + (ad.agy || []).length;
+  let summary;
+  if (!state.project) {
+    summary = '<div class="dim">pick a folder first — agent definitions are per folder</div>';
+  } else if (!n) {
+    summary = '<div class="c-yellow">no agents defined for this folder</div><div class="dim">looked in .claude/agents/*.md, ~/.vibe/agents/*.toml and the agy swarm of this folder</div>';
+  } else {
+    const parts = [];
+    if (ad.claude && ad.claude.length) parts.push(`<span class="c-sonnet b">claude</span> ${ad.claude.map(esc).join(', ')}`);
+    if (ad.vibe && ad.vibe.length) parts.push(`<span class="c-green b">vibe</span> ${ad.vibe.map(esc).join(', ')}`);
+    if (ad.agy && ad.agy.length) parts.push(`<span class="c-gemini b">agy</span> ${ad.agy.map(esc).join(', ')}`);
+    summary = `<div>${parts.join(' &nbsp;·&nbsp; ')}</div>`;
+  }
+  $('#roster').innerHTML = summary + state.roster.map((r) => {
     const m = r.run_model || r.mistral || '';
     const fam = family(m, r.cli);
     return `<div class="rrow ${busy.has(r.name) ? 'busy' : ''}" title="${esc(r.description || '')}">
       <span class="nm">${esc(r.name)}</span><span class="dim">${esc(r.tier || '')}</span><span>${esc(r.cli || '')}</span>
       <span><button class="model-pick c-${fam}" data-role="${esc(r.name)}" title="${esc(r.why || '')}">${esc(m || 'default')} ▾</button></span></div>`;
-  }).join('') || '<div class="dim">no roles in .claude/agents</div>';
+  }).join('');
   document.querySelectorAll('.model-pick').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); showModelMenu(b, b.dataset.role); }));
   const sel = $('#task-agent');
   const cur = sel.value;
@@ -746,27 +790,29 @@ async function showLog(id) {
 
 // ---------- render loop ----------
 function renderAll() {
-  for (const fn of [renderLegend, renderLead, renderLayer, renderFan, renderBack, renderRail, renderPosts, renderAgentsNow, renderProject, renderLog, renderStatus, renderTokenStats]) {
+  for (const fn of [renderLegend, renderLead, renderLayer, renderAlerts, renderFan, renderBack, renderRail, renderPosts, renderAgentsNow, renderProject, renderLog, renderStatus, renderTokenStats]) {
     try { fn(); } catch (e) { console.error(e); }
   }
   requestAnimationFrame(() => { try { drawWires(); } catch (e) { console.error(e); } });
 }
 
-let refreshing = false;
-async function refresh() {
-  if (refreshing) return; // don't stack polls when the server is slow
-  refreshing = true;
-  try {
+// serialized: refreshes always apply in order, so a stale in-flight poll can never
+// overwrite the state right after a folder switch
+let refreshChain = Promise.resolve();
+function refresh() {
+  const run = refreshChain.then(async () => {
     const s = await api('/api/state');
     Object.assign(state, { sessions: s.sessions, roster: s.roster, tasks: s.tasks, models: s.models, project: s.project,
       agents: s.agents || { agents: [] }, board: s.board || { tasks: [] }, dispatch: s.dispatch, endpoints: s.endpoints || {},
-      projectState: s.project_state || null, projects: s.projects || [], swarm: s.swarm || null });
+      projectState: s.project_state || null, projects: s.projects || [], agentsDefined: s.agents_defined || null, swarm: s.swarm || null });
     $('#cwd').textContent = s.project ? '~/' + s.project.split(/[\\/]/).filter(Boolean).pop() : '~ (pick a folder)';
     if (s.title) { $('#title').textContent = s.title.toUpperCase(); document.title = `${s.title} · swarm monitor`; }
     api('/api/cli-models').then((cm) => { state.cliModels = cm.models; updateModelSelect(); }).catch(() => {});
     renderRoster();
     renderAll();
-  } finally { refreshing = false; }
+  });
+  refreshChain = run.catch(() => {});
+  return run;
 }
 
 function connect() {
@@ -778,6 +824,7 @@ function connect() {
     const ev = JSON.parse(m.data);
     if (ev.type === 'sessions') state.sessions = ev.data;
     else if (ev.type === 'board') state.board = ev.data;
+    else if (ev.type === 'project') { refresh().catch(() => {}); return; }
     else if (ev.type === 'roster') { state.roster = ev.data; renderRoster(); }
     else if (ev.type === 'tasks') state.tasks = ev.data;
     else if (ev.type === 'swarm') state.swarm = ev.data;

@@ -46,6 +46,8 @@ def read_model_map():
 
 
 def agents_dir():
+    if not config.PROJECT:  # no folder selected: never read the server's own CWD
+        return None
     return Path(config.PROJECT) / '.claude' / 'agents'
 
 
@@ -60,8 +62,9 @@ def _frontmatter(text):
 
 
 def role_file(role):
-    path = agents_dir() / f'{role}.md'
-    if not re.fullmatch(r'[A-Za-z0-9_-]+', role or '') or not path.is_file():
+    d = agents_dir()
+    path = (d / f'{role}.md') if d else None
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', role or '') or not path or not path.is_file():
         raise ValueError(f'unknown role: {role}')
     return path
 
@@ -69,8 +72,9 @@ def role_file(role):
 def read_roster():
     models = read_model_map()
     roles = []
+    d = agents_dir()
     try:
-        files = sorted(p for p in agents_dir().glob('*.md') if p.is_file())
+        files = sorted(p for p in d.glob('*.md') if p.is_file()) if d else []
     except OSError:
         files = []
     for p in files:

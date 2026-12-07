@@ -230,6 +230,8 @@ Where the numbers come from:
 
 ### Swarm (roles)
 
+The panel opens with the agents defined for the current folder, per tool — `claude` (`.claude/agents/*.md`), `vibe` (`~/.vibe/agents/*.toml`), `agy` (the folder's swarm members). If none exist anywhere, it says so explicitly.
+
 The roles you can **send tasks to**, from `<project>/.claude/agents/*.md`. Each row shows
 role, tier (design / implementation / mechanical), CLI and model. A highlighted row has
 a task running.

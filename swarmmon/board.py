@@ -22,10 +22,17 @@ def task_id(t):
 def load():
     try:
         board = json.loads(config.board_file().read_text(encoding='utf-8'))
-    except FileNotFoundError:
+    except (OSError, ValueError):
         board = {'request': '', 'tasks': []}
-    for t in board.get('tasks', []):
-        t['id'] = task_id(t)
+    if not isinstance(board, dict):
+        board = {'request': '', 'tasks': []}
+    if not isinstance(board.get('tasks'), list):
+        board['tasks'] = []
+    for t in board['tasks']:
+        if isinstance(t, dict):
+            t.setdefault('status', 'next')
+            t.setdefault('title', '')
+            t['id'] = task_id(t)
     return board
 
 

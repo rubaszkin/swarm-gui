@@ -59,9 +59,11 @@ def load():
     global _tasks, _by_id
     try:
         with open(_tasks_file(), encoding='utf-8') as fh:
-            _tasks = json.load(fh)
+            data = json.load(fh)
+        _tasks = data if isinstance(data, list) else []
     except (OSError, json.JSONDecodeError):
         _tasks = []
+    _tasks = [t for t in _tasks if isinstance(t, dict) and t.get('id') and t.get('status')]
     for t in _tasks:
         if t['status'] == 'running':
             t['status'] = 'error'
