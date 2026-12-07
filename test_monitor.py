@@ -1,74 +1,142 @@
-# E2E check for the Python swarm monitor (server must run on :8377).
+#!/usr/bin/env python3
+"""Unit/integration tests for the swarm monitor: the HTTP server runs on a free port
+with a temp data dir; covers /api/state, board approve, the POST guards (token,
+cross-origin, Host, content-type), dispatch disabled, and tasks._build_cmd."""
+
 import json
+import os
+import tempfile
 import threading
-import time
+import unittest
+import urllib.error
 import urllib.request
 
-BASE = 'http://localhost:8377'
+_TMP = tempfile.mkdtemp(prefix='swarmmon-test-')
+os.environ['SWARM_DATA'] = _TMP
+os.environ['SWARM_DISPATCH'] = '0'  # dispatch-disabled is the safe default under test
+os.environ['SWARM_PROJECT'] = _TMP
+
+from swarmmon import board, config, tasks  # noqa: E402
+from swarmmon.server import Handler  # noqa: E402
+from http.server import ThreadingHTTPServer  # noqa: E402
 
 
-def get(path):
-    with urllib.request.urlopen(BASE + path, timeout=5) as r:
-        return json.loads(r.read().decode())
+def _free_server():
+    httpd = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    return httpd
 
 
-def post(path, body):
-    req = urllib.request.Request(BASE + path, data=json.dumps(body).encode(),
-                                 headers={'Content-Type': 'application/json'}, method='POST')
-    with urllib.request.urlopen(req, timeout=5) as r:
-        return r.status, json.loads(r.read().decode())
+class ServerCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = _free_server()
+        cls.base = f'http://127.0.0.1:{cls.httpd.server_address[1]}'
+        cls.token = config.TOKEN
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def get(self, path, headers=None):
+        req = urllib.request.Request(self.base + path, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def post(self, path, body, token='__sentinel__', content_type='application/json',
+             origin=None, host=None):
+        headers = {'Content-Type': content_type}
+        if token != '__sentinel__':
+            headers['X-Swarm-Token'] = token
+        if origin:
+            headers['Origin'] = origin
+        if host:
+            headers['Host'] = host
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(),
+                                     headers=headers, method='POST')
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode() or b'{}')
+
+    def test_state(self):
+        code, body = self.get('/api/state')
+        self.assertEqual(code, 200)
+        s = json.loads(body)
+        for key in ('sessions', 'roster', 'tasks', 'board', 'project', 'project_state'):
+            self.assertIn(key, s)
+        self.assertEqual(s['dispatch'], False)
+
+    def test_index_injects_token(self):
+        code, body = self.get('/')
+        self.assertEqual(code, 200)
+        html = body.decode()
+        self.assertIn(f'<meta name="swarm-token" content="{self.token}"', html)
+
+    def test_board_approve(self):
+        t = board.set_task('test approve me', status='waiting', approve_msg='ok?')
+        tid = board.task_id(t)
+        code, body = self.post('/api/board/approve', {'id': tid}, token=self.token)
+        self.assertEqual(code, 200)
+        self.assertTrue(body['task']['approved'])
+        # second approve: nothing left to approve
+        code, body = self.post('/api/board/approve', {'id': tid}, token=self.token)
+        self.assertEqual(code, 404)
+
+    def test_bad_token(self):
+        code, body = self.post('/api/board/approve', {'id': 'x'}, token='wrong')
+        self.assertEqual(code, 403)
+        code, body = self.post('/api/board/approve', {'id': 'x'})  # missing header
+        self.assertEqual(code, 403)
+
+    def test_cross_origin(self):
+        code, _ = self.post('/api/board/approve', {'id': 'x'}, token=self.token,
+                            origin='http://evil.example')
+        self.assertEqual(code, 403)
+
+    def test_bad_host(self):
+        code, _ = self.get('/api/state', headers={'Host': 'evil.example'})
+        self.assertEqual(code, 403)
+        code, _ = self.get('/api/state', headers={'Host': 'localhost'})
+        self.assertEqual(code, 200)
+
+    def test_wrong_content_type(self):
+        code, _ = self.post('/api/board/approve', {'id': 'x'}, token=self.token,
+                            content_type='text/plain')
+        self.assertEqual(code, 403)
+
+    def test_dispatch_disabled(self):
+        code, body = self.post('/api/tasks', {'prompt': 'x'}, token=self.token)
+        self.assertEqual(code, 403)
+        self.assertIn('dispatch is off', body.get('error', ''))
 
 
-# 1. static page + state
-with urllib.request.urlopen(BASE + '/', timeout=5) as r:
-    html = r.read().decode()
-print('GET / ->', 'index ok' if 'Swarm Monitor' in html else 'HTML MISSING')
+class BuildCmdCase(unittest.TestCase):
+    def test_claude(self):
+        t = {'id': 't1', 'prompt': 'do it', 'cli': 'claude', 'agent': 'qa', 'model': 'opus', 'session': None}
+        cmd = tasks._build_cmd(t)
+        self.assertEqual(cmd[0], 'claude')
+        self.assertIn('-p', cmd)
+        self.assertIn('do it', cmd)
 
-s = get('/api/state')
-print('state: roster =', len(s['roster']), 'roles | sessions =', len(s['sessions']),
-      '| tasks =', len(s['tasks']), '| project =', s['project'])
-assert len(s['roster']) == 8
-assert len(s['sessions']) > 0
-top = s['sessions'][0]
-print('top session:', top['project'], top['model'], 'tokens:', top['total_tokens'])
+    def test_vibe(self):
+        t = {'id': 't2', 'prompt': 'hello', 'cli': 'vibe', 'agent': None, 'model': 'mistral-large-4-0', 'session': None}
+        cmd = tasks._build_cmd(t)
+        self.assertEqual(cmd[0], 'vibe')
+        self.assertIn('hello', cmd)
 
-# 2. SSE receives a sessions snapshot
-received = []
-
-
-def listen():
-    req = urllib.request.urlopen(BASE + '/api/events', timeout=10)
-    start = time.time()
-    buf = ''
-    while time.time() - start < 4:
-        chunk = req.read1(4096)
-        if not chunk:
-            break
-        buf += chunk.decode()
-        while '\n\n' in buf:
-            msg, buf = buf.split('\n\n', 1)
-            if msg.startswith('data: '):
-                received.append(json.loads(msg[6:]))
+    def test_resume(self):
+        t = {'id': 't3', 'prompt': 'go on', 'cli': 'claude', 'agent': None, 'model': None, 'session': 'abc123'}
+        cmd = tasks._build_cmd(t)
+        self.assertIn('-r', cmd)
+        self.assertIn('abc123', cmd)
 
 
-t = threading.Thread(target=listen)
-t.start()
-t.join()
-types = [e['type'] for e in received]
-print('SSE event types received:', types[:5])
-assert 'sessions' in types and 'tasks' in types
-
-# 3. dispatch a task (will spawn claude; we stop it immediately to avoid a real LLM call)
-st, body = post('/api/tasks', {'prompt': 'monitor self-test (stopped immediately)', 'agent': 'qa', 'cli': 'claude'})
-tid = body['task']['id']
-print('POST /api/tasks ->', st, tid)
-time.sleep(1.0)
-post(f'/api/tasks/{tid}/stop', {})
-time.sleep(1.0)
-tasks_now = get('/api/state')['tasks']
-t = [x for x in tasks_now if x['id'] == tid][0]
-print('task after stop:', t['status'], '| error:', t['error'])
-log = get(f'/api/tasks/{tid}/log')['log']
-print('log bytes:', len(log))
-
-print('MONITOR E2E PASS')
+if __name__ == '__main__':
+    unittest.main()
