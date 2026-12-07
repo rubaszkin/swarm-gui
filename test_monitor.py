@@ -3,13 +3,12 @@
 with a temp data dir; covers /api/state, board approve, the POST guards (token,
 cross-origin, Host, content-type), dispatch disabled, and tasks._build_cmd."""
 
+import http.client
 import json
 import os
 import tempfile
 import threading
 import unittest
-import urllib.error
-import urllib.request
 
 _TMP = tempfile.mkdtemp(prefix='swarmmon-test-')
 os.environ['SWARM_DATA'] = _TMP
@@ -40,13 +39,19 @@ class ServerCase(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
 
-    def get(self, path, headers=None):
-        req = urllib.request.Request(self.base + path, headers=headers or {})
+    def _req(self, method, path, body=None, headers=None):
+        """http.client (not urllib): urllib mishandles an explicit Host header and flakes."""
+        # /api/state scans session files and runs git on a cold cache — allow for that
+        conn = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=20)
         try:
-            with urllib.request.urlopen(req, timeout=5) as r:
-                return r.status, r.read()
-        except urllib.error.HTTPError as e:
-            return e.code, e.read()
+            conn.request(method, path, body=body, headers=headers or {})
+            r = conn.getresponse()
+            return r.status, r.read()
+        finally:
+            conn.close()
+
+    def get(self, path, headers=None):
+        return self._req('GET', path, headers=headers)
 
     def post(self, path, body, token='__sentinel__', content_type='application/json',
              origin=None, host=None):
@@ -57,13 +62,11 @@ class ServerCase(unittest.TestCase):
             headers['Origin'] = origin
         if host:
             headers['Host'] = host
-        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(),
-                                     headers=headers, method='POST')
+        code, raw = self._req('POST', path, body=json.dumps(body).encode(), headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=5) as r:
-                return r.status, json.loads(r.read().decode())
-        except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read().decode() or b'{}')
+            return code, json.loads(raw.decode() or b'{}')
+        except ValueError:
+            return code, {}
 
     def test_state(self):
         code, body = self.get('/api/state')

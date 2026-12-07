@@ -210,6 +210,7 @@ def _vibe_unified_row(sdir):
     if hit and hit[0] == fp:
         return hit[1]
     cwd = model = title = preview = status = None
+    last_ts = None
     usage = {'input': 0, 'output': 0, 'cache_read': 0, 'cache_creation': 0}
     tokens_known = False
     try:
@@ -223,6 +224,9 @@ def _vibe_unified_row(sdir):
         title = sess.get('title')
         preview = sess.get('preview')
         status = (sess.get('status') or {}).get('type')
+        stamp_ms = sess.get('updatedAt') or sess.get('createdAt')
+        if stamp_ms:
+            last_ts = datetime.fromtimestamp(stamp_ms / 1000, timezone.utc).isoformat().replace('+00:00', 'Z')
         tu = sess.get('tokenUsage') or {}
         usage['input'] = int(tu.get('inputTokens') or 0)
         usage['output'] = int(tu.get('outputTokens') or 0)
@@ -230,13 +234,14 @@ def _vibe_unified_row(sdir):
         tokens_known = bool(tu)
     except (OSError, ValueError):
         pass
-    if not cwd or not model:
+    if not cwd or not model or not last_ts:
         try:
             with open(meta_path, encoding='utf-8', errors='replace') as fh:
                 m = json.load(fh)
             cwd = cwd or (m.get('environment') or {}).get('working_directory') or ''
             model = model or (m.get('config') or {}).get('active_model')
             title = title or m.get('title')
+            last_ts = last_ts or m.get('end_time') or m.get('start_time')
         except (OSError, ValueError):
             pass
     last_event = _vibe_last_text(sdir / 'journal')
@@ -244,7 +249,7 @@ def _vibe_unified_row(sdir):
         'source': 'vibe', 'session': sid, 'project': cwd, 'cwd': cwd or None,
         'model': model, 'usage': usage, 'task': preview or title,
         'last_event': last_event or (f'vibe ({status})' if status else None),
-        'last_ts': None, 'messages': 0, 'mtime': mtime,
+        'last_ts': last_ts, 'messages': 0, 'mtime': mtime,
         'total_tokens': sum(usage.values()), 'tokens_known': tokens_known,
     }
     _vibe_cache[sid] = (fp, row)
@@ -265,7 +270,7 @@ def _vibe_legacy_row(d):
     hit = _vibe_cache.get(sid)
     if hit and hit[0] == fp:
         return hit[1]
-    model = cwd = title = None
+    model = cwd = title = last_ts = None
     usage = {'input': 0, 'output': 0, 'cache_read': 0, 'cache_creation': 0}
     tokens_known = False
     try:
@@ -274,6 +279,7 @@ def _vibe_legacy_row(d):
         model = (m.get('config') or {}).get('active_model')
         cwd = (m.get('environment') or {}).get('working_directory') or ''
         title = m.get('title')
+        last_ts = m.get('end_time') or m.get('start_time')
         stats = m.get('stats') or {}
         usage['input'] = int(stats.get('session_prompt_tokens') or 0)
         usage['output'] = int(stats.get('session_completion_tokens') or 0)
@@ -314,7 +320,7 @@ def _vibe_legacy_row(d):
     row = {
         'source': 'vibe', 'session': sid, 'project': cwd, 'cwd': cwd or None,
         'model': model, 'usage': usage, 'task': task or title, 'last_event': last_event,
-        'last_ts': None, 'messages': messages, 'mtime': g_st.st_mtime,
+        'last_ts': last_ts, 'messages': messages, 'mtime': g_st.st_mtime,
         'total_tokens': sum(usage.values()), 'tokens_known': tokens_known,
     }
     _vibe_cache[sid] = (fp, row)

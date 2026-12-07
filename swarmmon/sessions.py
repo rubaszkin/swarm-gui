@@ -2,12 +2,13 @@
 summarizes each session — model, token usage, current task, last activity."""
 
 import json
-import re
 import os
+import re
 import time
 
-CLAUDE_HOME = os.path.expanduser('~/.claude')
-PROJECTS_DIR = os.path.join(CLAUDE_HOME, 'projects')
+from . import config
+
+PROJECTS_DIR = str(config.CLAUDE_PROJECTS)
 ACTIVE_WINDOW_S = 120  # session considered "active" if touched within this window
 
 
