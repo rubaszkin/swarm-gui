@@ -1,5 +1,5 @@
 {
-  "comment": "Which model suits each swarm role when dispatching via vibe --model. Only aliases registered in the local vibe keyring are valid: mistral-large-4-0, deepseek-v4-1-flash-1017, zai-glm-5-3, zai-glm-5-3-flash. Mistral tier rule from Tenders: mechanical -> cheapest, implementation/review -> medium, hard design -> large. Only mistral-large-4-0 is currently registered for Mistral, so cheaper tiers fall back to the cheapest available alias.",
+  "comment": "Defaults (in git). Changes made in the page go to <data>/models.json. A role's task on its own CLI uses the role's model; on another CLI it uses the tier default for that CLI. Tier rule from Tenders: mechanical -> cheapest, implementation/review -> medium, hard design -> strongest. vibe aliases must be registered in the local vibe keyring.",
   "available_models": [
     "mistral-large-4-0",
     "deepseek-v4-1-flash-1017",
@@ -7,57 +7,76 @@
     "zai-glm-5-3-flash"
   ],
   "tiers": {
-    "mechanical": "zai-glm-5-3-flash",
-    "implementation": "mistral-large-4-0",
-    "design": "mistral-large-4-0"
+    "mechanical": {
+      "claude": "haiku",
+      "agy": "haiku",
+      "vibe": "zai-glm-5-3-flash"
+    },
+    "implementation": {
+      "claude": "sonnet",
+      "agy": "sonnet",
+      "vibe": "mistral-large-4-0"
+    },
+    "design": {
+      "claude": "opus",
+      "agy": "opus",
+      "vibe": "mistral-large-4-0"
+    }
   },
   "roles": {
     "architect": {
       "tier": "design",
-      "mistral": "mistral-large-4-0",
+      "cli": "vibe",
+      "model": "mistral-large-4-0",
       "why": "API/DB schema and infra decisions need the strongest reasoning"
     },
     "dba": {
       "tier": "design",
-      "mistral": "mistral-large-4-0",
+      "cli": "vibe",
+      "model": "mistral-large-4-0",
       "why": "storage design, migrations and backfill plans are hard design calls"
     },
     "backend": {
       "tier": "implementation",
-      "mistral": "mistral-large-4-0",
+      "cli": "vibe",
+      "model": "mistral-large-4-0",
       "why": "FastAPI endpoints and services: solid implementation tier"
     },
     "frontend": {
       "tier": "implementation",
-      "mistral": "mistral-large-4-0",
+      "cli": "vibe",
+      "model": "mistral-large-4-0",
       "why": "Next.js/TS UI work against a fixed OpenAPI contract"
     },
     "scraper": {
       "tier": "implementation",
-      "mistral": "mistral-large-4-0",
+      "cli": "vibe",
+      "model": "mistral-large-4-0",
       "why": "connector parsing/normalization needs reliable grounding"
     },
     "qa": {
       "tier": "implementation",
-      "mistral": "mistral-large-4-0",
-      "why": "fresh-context review of diffs and contracts",
-      "cli": "vibe"
+      "cli": "vibe",
+      "model": "mistral-large-4-0",
+      "why": "fresh-context review of diffs and contracts"
     },
     "devops": {
       "tier": "mechanical",
-      "mistral": "zai-glm-5-3-flash",
+      "cli": "vibe",
+      "model": "zai-glm-5-3-flash",
       "why": "commit/push/deploy steps are mechanical once QA approved; cheapest alias"
     },
     "tech-writer": {
       "tier": "mechanical",
-      "mistral": "haiku",
-      "why": "STATUS.md/README updates are doc edits; cheapest alias",
-      "cli": "agy"
+      "cli": "agy",
+      "model": "haiku",
+      "why": "STATUS.md/README updates are doc edits; cheapest Claude tier via agy"
     }
   },
   "default": {
     "tier": "implementation",
-    "mistral": "mistral-large-4-0",
+    "cli": "claude",
+    "model": "sonnet",
     "why": "orchestrator tasks without a role"
   }
 }

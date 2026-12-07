@@ -1,76 +1,104 @@
-"""Swarm roster: parse role definitions from swarm/agents/*.md (copied from
-Tenders) and attach the suitable Mistral model per role from swarm/models.json."""
+"""Swarm roster: roles from <project>/.claude/agents/*.md (the project's own agent files, so the
+list never drifts), each with the CLI and model it is dispatched with.
+
+Models: swarm/models.json (defaults, in git) overlaid by <data>/models.json (changes made in the
+page). Schema: {"tiers": {tier: {cli: model}}, "roles": {role: {"tier", "cli", "model", "why"}}}.
+A task for a role on CLI X without an explicit model uses the role's model when the role's CLI
+is X, otherwise the tier default for X."""
 
 import json
-import os
 import re
+from pathlib import Path
 
-SWARM_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'swarm')
-ROSTER_DIR = os.path.join(SWARM_DIR, 'agents')
-MODELS_FILE = os.path.join(SWARM_DIR, 'models.json')
+from . import config
+
+DEFAULTS_FILE = config.BASE_DIR / 'swarm' / 'models.json'
+
+
+def _overrides_file():
+    return config.DATA_DIR / 'models.json'
+
+
+def _load(path):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def _role_entry(entry):
+    e = dict(entry or {})
+    if 'model' not in e and 'mistral' in e:  # old schema
+        e['model'] = e.pop('mistral')
+    return e
 
 
 def read_model_map():
-    try:
-        with open(MODELS_FILE, encoding='utf-8') as fh:
-            return json.load(fh)
-    except (OSError, json.JSONDecodeError):
-        return {'roles': {}, 'default': {'mistral': 'mistral-medium-3'}}
+    base = _load(DEFAULTS_FILE)
+    over = _load(_overrides_file())
+    roles = {k: _role_entry(v) for k, v in (base.get('roles') or {}).items()}
+    for k, v in (over.get('roles') or {}).items():
+        roles[k] = {**roles.get(k, {}), **_role_entry(v)}
+    return {'available_models': base.get('available_models') or [],
+            'tiers': base.get('tiers') or {}, 'roles': roles,
+            'default': _role_entry(base.get('default'))}
+
+
+def agents_dir():
+    return Path(config.PROJECT) / '.claude' / 'agents'
 
 
 def _frontmatter(text):
-    m = re.match(r'^---\n(.*?)\n---', text, re.S)
-    if not m:
-        return {}
+    m = re.match(r'^---\r?\n(.*?)\r?\n---', text, re.S)
     out = {}
-    for line in m.group(1).splitlines():
+    for line in (m.group(1).splitlines() if m else []):
         kv = re.match(r'^(\w+):\s*(.*)$', line)
         if kv:
             out[kv.group(1)] = kv.group(2).strip()
     return out
 
 
+def role_file(role):
+    path = agents_dir() / f'{role}.md'
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', role or '') or not path.is_file():
+        raise ValueError(f'unknown role: {role}')
+    return path
+
+
 def read_roster():
-    roles = []
-    if not os.path.isdir(ROSTER_DIR):
-        return roles
     models = read_model_map()
-    for f in sorted(os.listdir(ROSTER_DIR)):
-        if not f.endswith('.md'):
-            continue
-        with open(os.path.join(ROSTER_DIR, f), encoding='utf-8') as fh:
-            fm = _frontmatter(fh.read())
-        name = fm.get('name') or f[:-3]
-        mm = models.get('roles', {}).get(name, models.get('default', {}))
-        roles.append({
-            'name': name,
-            'description': fm.get('description', ''),
-            'model': fm.get('model'),
-            'tools': fm.get('tools'),
-            'file': f'swarm/agents/{f}',
-            'tier': mm.get('tier'),
-            'mistral': mm.get('mistral'),
-            'cli': mm.get('cli', 'vibe'),
-            'why': mm.get('why', ''),
-        })
+    roles = []
+    try:
+        files = sorted(p for p in agents_dir().glob('*.md') if p.is_file())
+    except OSError:
+        files = []
+    for p in files:
+        fm = _frontmatter(p.read_text(encoding='utf-8', errors='replace'))
+        name = fm.get('name') or p.stem
+        mm = models['roles'].get(name) or models['default']
+        roles.append({'name': name, 'description': fm.get('description', ''), 'model': fm.get('model'),
+                      'file': f'.claude/agents/{p.name}', 'tier': mm.get('tier'),
+                      'cli': mm.get('cli', 'claude'), 'run_model': mm.get('model'), 'why': mm.get('why', '')})
     return roles
 
 
-def mistral_for_role(role_name):
+def model_for(role, cli):
+    """Model for a role on a CLI when the task names none (None = the CLI's own default)."""
     models = read_model_map()
-    mm = models.get('roles', {}).get(role_name) or models.get('default', {})
-    return mm.get('mistral')
+    mm = models['roles'].get(role) or models['default']
+    if mm.get('cli', 'claude') == cli and mm.get('model'):
+        return mm['model']
+    return (models['tiers'].get(mm.get('tier') or 'implementation') or {}).get(cli)
 
 
-def set_role_model(role_name, model, cli=None):
-    """Persist a new default model (and its CLI) for a role in swarm/models.json."""
-    with open(MODELS_FILE, encoding='utf-8') as fh:
-        data = json.load(fh)
+def set_role_model(role, model, cli):
+    """Store a role's CLI and model in <data>/models.json (the defaults file stays untouched)."""
+    if not role or not model or not cli:
+        raise ValueError('role, model and cli are required')
+    path = _overrides_file()
+    data = _load(path)
     roles = data.setdefault('roles', {})
-    if role_name not in roles:
-        roles[role_name] = {'tier': 'implementation', 'mistral': model, 'cli': cli or 'vibe', 'why': 'set from Swarm Monitor UI'}
-    roles[role_name]['mistral'] = model
-    roles[role_name]['cli'] = cli or roles[role_name].get('cli') or 'vibe'
-    with open(MODELS_FILE, 'w', encoding='utf-8') as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-    return roles[role_name]
+    roles[role] = {**roles.get(role, {}), 'model': model, 'cli': cli}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    return read_model_map()['roles'][role]

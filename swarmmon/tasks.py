@@ -5,16 +5,27 @@ Persists to data/tasks.json; logs to data/task-logs/<id>.log."""
 import json
 import os
 import queue
+import re
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE_DIR, 'data')
-TASKS_FILE = os.path.join(DATA_DIR, 'tasks.json')
-LOG_DIR = os.path.join(DATA_DIR, 'task-logs')
-PROJECT_CWD = os.environ.get('SWARM_PROJECT', 'C:/Programming/Tenders' if os.name == 'nt' else '/c/Programming/Tenders')
+from . import config, roster, sources
+
+
+def _data_dir():
+    return str(config.DATA_DIR)
+
+
+def _tasks_file():
+    return os.path.join(_data_dir(), 'tasks.json')
+
+
+def _log_dir():
+    return os.path.join(_data_dir(), 'task-logs')
 
 _lock = threading.Lock()
 _tasks = []          # list of task dicts, newest last
@@ -37,15 +48,17 @@ def _emit(etype, payload):
 
 
 def _persist():
-    os.makedirs(DATA_DIR, exist_ok=True)
-    with open(TASKS_FILE, 'w', encoding='utf-8') as fh:
+    os.makedirs(_data_dir(), exist_ok=True)
+    tmp = _tasks_file() + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
         json.dump([_public(t) for t in _tasks], fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, _tasks_file())
 
 
 def load():
     global _tasks, _by_id
     try:
-        with open(TASKS_FILE, encoding='utf-8') as fh:
+        with open(_tasks_file(), encoding='utf-8') as fh:
             _tasks = json.load(fh)
     except (OSError, json.JSONDecodeError):
         _tasks = []
@@ -73,7 +86,7 @@ def get_task(tid):
         return _public(_by_id[tid]) if tid in _by_id else None
 
 
-CLIS = ['claude', 'agy', 'vibe', 'ollama', 'lms']
+CLIS = ['claude', 'agy', 'vibe', 'ollama', 'lms', 'proxy']
 
 
 def add_task(prompt, agent=None, cli='claude', model=None, clis=None, session=None, batch=None):
@@ -84,19 +97,21 @@ def add_task(prompt, agent=None, cli='claude', model=None, clis=None, session=No
         for c in clis:
             out.append(add_task(prompt, agent=agent, cli=c, model=model, session=session, batch=batch))
         return out
+    if not config.DISPATCH:
+        raise PermissionError('task dispatch is off on this server (SWARM_DISPATCH=0)')
     if not prompt or not prompt.strip():
         raise ValueError('prompt is required')
     if cli not in CLIS:
         raise ValueError(f"unsupported cli: {cli}")
+    if agent:
+        roster.role_file(agent)  # unknown role -> ValueError
+    if session and not re.fullmatch(r'[A-Za-z0-9-]{8,64}', session):
+        raise ValueError('bad session id')
+    if model and not re.fullmatch(r'[A-Za-z0-9._:/@+-]{1,120}', model):
+        raise ValueError('bad model name')
     if not model and agent:
-        from .roster import read_model_map
-        role_mm = read_model_map().get('roles', {}).get(agent) or {}
-        if role_mm.get('cli', 'vibe') == cli and role_mm.get('mistral'):
-            model = role_mm['mistral']  # role's configured model belongs to this CLI
-        elif cli == 'vibe':
-            from .roster import mistral_for_role
-            model = mistral_for_role(agent)
-    if not model and cli in ('ollama', 'lms'):
+        model = roster.model_for(agent, cli)
+    if not model and cli in ('ollama', 'lms', 'proxy'):
         model = default_local_model(cli)
     t = {
         'id': uuid.uuid4().hex[:12],
@@ -132,7 +147,9 @@ def stop_task(tid):
 
 
 def read_log(tid, max_bytes=200_000):
-    path = os.path.join(LOG_DIR, f'{tid}.log')
+    if not re.fullmatch(r'[0-9a-f]{12}', tid or ''):
+        return ''
+    path = os.path.join(_log_dir(), f'{tid}.log')
     try:
         with open(path, 'rb') as fh:
             fh.seek(0, os.SEEK_END)
@@ -147,7 +164,7 @@ def _kill(proc):
     try:
         if os.name == 'nt':
             subprocess.run(['taskkill', '/pid', str(proc.pid), '/T', '/F'],
-                           capture_output=True)
+                           capture_output=True, creationflags=config.NO_WINDOW)
         else:
             proc.kill()
     except Exception:
@@ -155,14 +172,11 @@ def _kill(proc):
 
 
 def _role_prompt_file(role):
-    """Materialize a swarm role (swarm/agents/<role>.md) as a plain system-prompt
+    """Materialize a role (<project>/.claude/agents/<role>.md) as a plain system-prompt
     file for CLIs that don't read .claude/agents (e.g. vibe --system-prompt-file)."""
-    import re
-    src = os.path.join(BASE_DIR, 'swarm', 'agents', f'{role}.md')
-    with open(src, encoding='utf-8') as fh:
-        text = fh.read()
-    body = re.sub(r'^---\n.*?\n---\n?', '', text, flags=re.S)  # strip frontmatter
-    out_dir = os.path.join(DATA_DIR, 'agent-prompts')
+    text = roster.role_file(role).read_text(encoding='utf-8')
+    body = re.sub(r'^---\r?\n.*?\r?\n---\r?\n?', '', text, flags=re.S)  # strip frontmatter
+    out_dir = os.path.join(_data_dir(), 'agent-prompts')
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, f'{role}.md')
     with open(out, 'w', encoding='utf-8') as fh:
@@ -171,16 +185,22 @@ def _role_prompt_file(role):
 
 
 def default_local_model(cli):
-    """First locally available model for ollama / lms."""
+    """First available model for ollama / lms / proxy."""
     try:
+        if cli == 'proxy':
+            models = sources.proxy_probe().get('models') or []
+            return models[0] if models else None
+        if cli == 'ollama' and not shutil.which('ollama'):
+            models = sources.ollama_probe().get('models') or []
+            return models[0] if models else None
         if cli == 'ollama':
-            out = subprocess.run(['ollama', 'list'], capture_output=True, text=True, timeout=15).stdout
+            out = subprocess.run(['ollama', 'list'], capture_output=True, text=True, timeout=15, creationflags=config.NO_WINDOW).stdout
             for line in out.splitlines()[1:]:
                 name = line.split()[0]
                 if name and not name.startswith('NAME'):
                     return name
         if cli == 'lms':
-            out = subprocess.run(['lms', 'ls'], capture_output=True, text=True, timeout=15).stdout
+            out = subprocess.run(['lms', 'ls'], capture_output=True, text=True, timeout=15, creationflags=config.NO_WINDOW).stdout
             for line in out.splitlines():
                 parts = line.split()
                 if parts and parts[0] != 'LLM' and not line.startswith('You have'):
@@ -215,7 +235,7 @@ def _build_cmd(t):
     if t['cli'] == 'vibe':
         # vibe agents live in ~/.vibe/agents/*.toml, so pass the role as system prompt;
         # --output-dir makes vibe write export.json with token usage on exit
-        out_dir = os.path.join(LOG_DIR, f'{t["id"]}-export')
+        out_dir = os.path.join(_log_dir(), f'{t["id"]}-export')
         args = ['vibe', '-p', prompt, '--output', 'streaming', '--output-dir', out_dir]
         if resume:
             args += ['--resume', resume]
@@ -227,7 +247,17 @@ def _build_cmd(t):
     if t['cli'] == 'ollama':
         if not model:
             raise ValueError('ollama requires a model (ollama list)')
-        return ['ollama', 'run', model, prompt, '--verbose']
+        if shutil.which('ollama'):
+            return ['ollama', 'run', model, prompt, '--verbose']
+        # no CLI here (e.g. Ollama on another box or in Docker): its OpenAI-compatible API
+        return _llmcall(config.OLLAMA_URL + '/v1', model, t, prompt)
+    if t['cli'] == 'proxy':
+        base = sources.proxy_base()
+        if not base:
+            raise ValueError('no LLM proxy configured (set SWARM_LLM_PROXY)')
+        if not model:
+            raise ValueError('proxy requires a model (see its /v1/models)')
+        return _llmcall(base, model, t, prompt, key_env='SWARM_LLM_PROXY_KEY')
     if t['cli'] == 'lms':
         if not model:
             raise ValueError('lms requires a model (lms ls)')
@@ -236,6 +266,15 @@ def _build_cmd(t):
             args += ['-s', _role_prompt_file(t['agent'])]
         return args
     raise ValueError(f"unsupported cli: {t['cli']}")
+
+
+def _llmcall(base, model, t, prompt, key_env=None):
+    args = [sys.executable, '-m', 'swarmmon.llmcall', '--base', base, '--model', model]
+    if key_env:
+        args += ['--key-env', key_env]
+    if t.get('agent'):
+        args += ['--system-file', _role_prompt_file(t['agent'])]
+    return args + ['--', prompt]
 
 
 def _add_usage(tokens, usage):
@@ -259,7 +298,7 @@ def _accumulate(tokens, obj):
 
 def _merge_export_usage(t):
     """vibe writes export.json (with token usage) into --output-dir on exit."""
-    path = os.path.join(LOG_DIR, f"{t['id']}-export", 'export.json')
+    path = os.path.join(_log_dir(), f"{t['id']}-export", 'export.json')
     try:
         with open(path, encoding='utf-8') as fh:
             data = json.load(fh)
@@ -286,7 +325,6 @@ def _merge_export_usage(t):
 
 def _parse_local_stats(t, line):
     """Best-effort token extraction from ollama --verbose / lms --stats output."""
-    import re
     if t['cli'] == 'ollama':
         m = re.search(r'prompt eval count:\s*(\d+)', line)
         if m:
@@ -304,21 +342,22 @@ def _parse_local_stats(t, line):
 
 
 def _run_one(t):
-    os.makedirs(LOG_DIR, exist_ok=True)
-    log_path = os.path.join(LOG_DIR, f"{t['id']}.log")
+    os.makedirs(_log_dir(), exist_ok=True)
+    log_path = os.path.join(_log_dir(), f"{t['id']}.log")
     with _lock:
         t['status'] = 'running'
         t['started_at'] = time.strftime('%Y-%m-%dT%H:%M:%S')
         _persist()
     _emit('task', _public(t))
-    cmd = _build_cmd(t)
     with open(log_path, 'w', encoding='utf-8') as log:
-        log.write(f"$ {' '.join(cmd[:2])} … (cwd: {PROJECT_CWD})\n")
+        log.write(f"$ {t['cli']} … (cwd: {config.PROJECT})\n")
         log.flush()
         try:
-            proc = subprocess.Popen(cmd, cwd=PROJECT_CWD, stdout=subprocess.PIPE,
+            cmd = _build_cmd(t)
+            env = dict(os.environ, PYTHONPATH=str(config.BASE_DIR) + os.pathsep + os.environ.get('PYTHONPATH', ''))
+            proc = subprocess.Popen(cmd, cwd=str(config.PROJECT), env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding='utf-8',
-                                    errors='replace')
+                                    errors='replace', creationflags=config.NO_WINDOW)
             with _lock:
                 t['_proc'] = proc
             for line in proc.stdout:
@@ -339,7 +378,7 @@ def _run_one(t):
             rc = proc.wait()
             if t['cli'] == 'vibe':
                 _merge_export_usage(t)
-        except FileNotFoundError as e:
+        except (OSError, ValueError) as e:
             rc = -1
             log.write(f'spawn error: {e}\n')
             with _lock:
