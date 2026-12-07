@@ -1,0 +1,26 @@
+{
+ "request": "what the swarm is working on right now",
+ "tasks": [
+  {
+   "title": "unify swarm-gui + swarm-live into one Python app",
+   "owner": "orchestrator",
+   "status": "running"
+  },
+  {
+   "title": "security pass: token on POSTs, Origin/Host checks",
+   "owner": "devops",
+   "status": "next",
+   "approve": "OK to enforce X-Swarm-Token on every POST?"
+  },
+  {
+   "title": "docker + deploy scripts",
+   "owner": "devops",
+   "status": "next"
+  },
+  {
+   "title": "rewrite tests as unittest",
+   "owner": "qa",
+   "status": "done"
+  }
+ ]
+}

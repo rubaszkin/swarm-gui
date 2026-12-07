@@ -188,3 +188,13 @@ dialog form { margin-top: 10px; text-align: right; }
   .diagram { grid-template-columns: 1fr; gap: 20px; }
   .layer { min-width: 0; }
 }
+
+/* agents now + project panels */
+#agents-now { display: flex; flex-wrap: wrap; gap: 8px; }
+.anow { border: 1px solid var(--line); padding: 6px 10px; min-width: 220px; max-width: 340px; }
+.anow .nm { font-weight: 700; }
+.anow .what { color: var(--text); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.anow .st { font-size: 12px; }
+.prow2 { padding: 2px 0; font-size: 12.5px; }
+.prow2 span + span, .prow2 span + b { margin-left: 6px; }
+.appr-btn { margin-left: 8px; padding: 0 8px; font-size: 11px; }

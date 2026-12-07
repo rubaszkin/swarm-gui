@@ -1,8 +1,8 @@
 """Swarm roster: roles from <project>/.claude/agents/*.md (the project's own agent files, so the
 list never drifts), each with the CLI and model it is dispatched with.
 
-Models: swarm/models.json (defaults, in git) overlaid by <data>/models.json (changes made in the
-page). Schema: {"tiers": {tier: {cli: model}}, "roles": {role: {"tier", "cli", "model", "why"}}}.
+Models: swarmmon/models.default.json (defaults, in git) overlaid by <data>/models.json (changes made
+in the page). Schema: {"tiers": {tier: {cli: model}}, "roles": {role: {"tier", "cli", "model", "why"}}}.
 A task for a role on CLI X without an explicit model uses the role's model when the role's CLI
 is X, otherwise the tier default for X."""
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import config
 
-DEFAULTS_FILE = config.BASE_DIR / 'swarm' / 'models.json'
+DEFAULTS_FILE = config.BASE_DIR / 'swarmmon' / 'models.default.json'
 
 
 def _overrides_file():

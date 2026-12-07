@@ -1,12 +1,13 @@
 // Swarm Monitor frontend: a terminal-style flow diagram (lead session -> dispatch layer ->
 // subagents -> back to lead), the task board as the left rail, a session log and a command line.
 
-const state = { swarm: null, endpoints: {}, sessions: [], roster: [], tasks: [], agents: { agents: [] }, board: { tasks: [] }, project: '', models: null, cliModels: null };
+const state = { swarm: null, endpoints: {}, sessions: [], roster: [], tasks: [], agents: { agents: [] }, board: { tasks: [] }, project: '', projectState: null, models: null, cliModels: null };
 const $ = (s) => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 async function api(path, options = {}) {
-  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+  const token = document.querySelector('meta[name="swarm-token"]')?.content || '';
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json', 'X-Swarm-Token': token }, ...options });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
   return res.json();
 }
@@ -63,7 +64,8 @@ function renderLegend() {
 }
 
 // ---------- lead session ----------
-const srcName = (s) => (s && s.source === 'agy' ? 'antigravity' : 'claude code');
+const srcName = (s) => ({ agy: 'antigravity', claude: 'claude code', vibe: 'vibe' }[(s && s.source) || 'claude'] || 'claude code');
+const srcTag = (s) => ({ agy: 'agy', claude: 'claude', vibe: 'vibe' }[(s && s.source) || 'claude'] || 'claude');
 const sessTok = (s) => (s.tokens_known === false ? `${s.messages} prompts` : `${fmtTok(s.total_tokens)} tok`);
 // other live sessions (any tool) run beside the lead: shown as cards in the fan
 function swarmConvs() { return new Set(((state.swarm && state.swarm.members) || []).map((m) => m.conversation_id)); }
@@ -145,7 +147,7 @@ function fanItems() {
       failed: m.failed, role: m.role });
   }
   for (const p of peerSessions()) {
-    items.push({ kind: 'peer', id: null, name: `${p.source === 'agy' ? 'agy' : 'claude'} · ${String(p.project || '').split(/[\\/]/).pop()}`,
+    items.push({ kind: 'peer', id: null, name: `${srcTag(p)} · ${String(p.project || '').split(/[\\/]/).pop()}`,
       model: p.model, fam: family(p.model, p.source), what: p.task || p.last_event || '', tip: `${p.project}\n${p.session}\n${p.last_event || ''}`,
       status: 'running', size: p.total_tokens || p.messages, sizeLabel: sessTok(p), sub: `live session · ${srcName(p)}` });
   }
@@ -204,8 +206,10 @@ function renderRail() {
   const by = (st) => tasks.filter((t) => t.status === st);
   const item = (t) => {
     if (t.approve) {
+      const canApprove = t.status === 'waiting' && !t.approved;
       return `<div class="rail-item hl ${t.approved ? 'ok' : ''}" title="${esc(t.approve)}"><span class="appr">${t.approved ? '✓' : '◆'} ${esc(t.title)}</span>
-        <div class="dim">${t.approved ? 'approved' : 'approve: ' + esc(t.approve)}</div></div>`;
+        <div class="dim">${t.approved ? 'approved' + (t.approved_at ? ' ' + ago(t.approved_at) : '') : 'approve: ' + esc(t.approve)}
+        ${canApprove ? ` <button class="tbtn appr-btn" data-approve="${t.id}">approve</button>` : ''}</div></div>`;
     }
     return `<div class="rail-item" title="${esc(t.owner || '')}"><span class="st-${t.status}">${esc(t.title)}</span>${t.owner ? ` <span class="dim">· ${esc(t.owner)}</span>` : ''}</div>`;
   };
@@ -229,7 +233,30 @@ function renderRail() {
     ${group('done', 'done:')}
     <div class="rail-gap"></div>
     <div class="rail-item mark" id="rail-bottom"><span class="c-opus">◇</span> <span class="ml">before done</span></div>`;
+  $('#rail-body').querySelectorAll('[data-approve]').forEach((b) => (b.onclick = () => openApproveDialog(b.dataset.approve)));
 }
+
+// ---------- approve confirm dialog ----------
+let approveId = null;
+function openApproveDialog(tid) {
+  const t = (state.board.tasks || []).find((x) => x.id === tid);
+  if (!t) return;
+  approveId = tid;
+  $('#approve-body').innerHTML = `<div class="c-opus b">${esc(t.title)}</div>
+    <div class="dim">${esc(t.owner || '')}</div>
+    <div style="margin:8px 0">${esc(t.approve)}</div>
+    <div class="dim">approving marks the task approved and appends to approvals.jsonl</div>`;
+  $('#approve-dialog').showModal();
+}
+$('#btn-approve-yes').addEventListener('click', async () => {
+  if (!approveId) return;
+  try {
+    const res = await api('/api/board/approve', { method: 'POST', body: JSON.stringify({ id: approveId }) });
+    state.board = res.board;
+    $('#approve-dialog').close();
+    renderAll();
+  } catch (e) { alert(e.message); }
+});
 
 // agy swarm Overview: goal, then each thread with its members' progress (waiting = their piece is handed back)
 function swarmOverview(sw) {
@@ -357,6 +384,48 @@ function renderLog() {
   document.querySelectorAll('#log-rows [data-task]').forEach((el) => (el.onclick = () => showLog(el.dataset.task)));
 }
 
+// ---------- agents now ----------
+function renderAgentsNow() {
+  const el = $('#agents-now');
+  const ag = state.agents.agents || [];
+  if (!ag.length) {
+    el.innerHTML = `<div class="dim">no subagent cards${state.agents.session ? '' : ' (no Claude Code session for this project)'}</div>`;
+    return;
+  }
+  el.innerHTML = ag.map((a) => {
+    const idleWarn = a.status === 'running' && a.idle_s > 300;
+    const stc = a.status === 'running' ? (idleWarn ? 'c-yellow' : 'c-green') : a.status === 'stalled?' ? 'c-yellow' : 'dim';
+    const st = a.status === 'running' ? (idleWarn ? `idle ${fmtDur(a.idle_s)}` : 'running') : a.status;
+    return `<div class="anow f-${family(a.model)}" title="${esc(a.desc || '')}\n${esc(a.note || '')}\n${esc(a.result || '')}">
+      <div class="nm"><span class="c-haiku b">${esc(a.type || 'subagent')}</span> <span class="dim">${esc(a.desc || '')}</span></div>
+      <div class="md c-${family(a.model)}">${esc(modelName(a.model))} <span class="dim">· ${a.tools} tool calls</span></div>
+      <div class="what">${esc(a.phase === 'running tool' ? a.tool + ' ' + a.detail : a.note || a.detail || '')}</div>
+      <div class="st ${stc}">${a.status === 'running' ? '◐' : a.status === 'done' ? '✓' : '!'}${idleWarn ? ' ⚠' : ''} ${esc(st)}${a.phase && a.status === 'running' ? ` · ${esc(a.phase)} ${fmtDur(a.phase_s)}` : ''}</div>
+    </div>`;
+  }).join('');
+}
+
+// ---------- project panel ----------
+function renderProject() {
+  const p = state.projectState;
+  const el = $('#project-panel');
+  if (!p) { el.innerHTML = '<div class="dim">no project state</div>'; return; }
+  const g = p.git || {};
+  const parts = [];
+  parts.push(`<div class="prow2"><span class="dim">git</span> <b>${esc(g.branch || '?')}</b>${g.is_repo ? '' : ' <span class="c-red">(not a repo)</span>'}${g.dirty ? ` <span class="c-yellow">· ${g.dirty} dirty</span>` : ' <span class="c-green">· clean</span>'}</div>`);
+  if (g.commits && g.commits.length) parts.push(`<div class="prow2 dim">${g.commits.map(esc).join(' &nbsp; ')}</div>`);
+  if (g.dirty_files && g.dirty_files.length) parts.push(`<div class="prow2 dim">${g.dirty_files.slice(0, 6).map(esc).join(' · ')}</div>`);
+  const st = p.stages || [];
+  if (st.length) parts.push(`<div class="prow2"><span class="dim">STATUS</span> ${st.map((s) => `<span title="${esc(s.title)}">${esc(s.title)} <b class="${s.open ? 'c-yellow' : 'c-green'}">${s.done}/${s.done + s.open}</b></span>`).join(' · ')}</div>`);
+  const rv = p.review || {};
+  if (rv.approved || (rv.open && rv.open.length)) parts.push(`<div class="prow2"><span class="dim">REVIEW</span> <b class="c-green">${rv.approved || 0} approved</b>${rv.open && rv.open.length ? ` <span class="c-yellow">· ${rv.open.length} open</span>` : ''}</div>`);
+  const db = p.db_tasks || {};
+  if (db.total) parts.push(`<div class="prow2"><span class="dim">DB_TASKS</span> <b>${db.total}</b> <span class="c-yellow">${(db.todo || []).length} todo</span></div>`);
+  if (db.todo && db.todo.length) parts.push(`<div class="prow2 dim">${db.todo.slice(0, 5).map((t) => esc(`${t.id} ${t.title}`)).join(' · ')}</div>`);
+  if (p.handoff && p.handoff.length) parts.push(`<div class="prow2"><span class="dim">HANDOFF</span> ${p.handoff.slice(0, 3).map(esc).join(' · ')}</div>`);
+  el.innerHTML = parts.join('') || '<div class="dim">no STATUS/REVIEW/DB_TASKS/HANDOFF files in ' + esc(p.path || '') + '</div>';
+}
+
 // ---------- status line ----------
 function renderStatus() {
   const ag = state.agents.agents || [];
@@ -420,7 +489,7 @@ const samePath = (a, b) => String(a || '').toLowerCase().replace(/[\\/]+$/, '') 
 function tokenRows() {
   const rows = [], seen = new Set();
   const lead = leadSession();
-  const sess = (x, grp) => { seen.add(x.session); rows.push({ name: `${x.source === 'agy' ? 'agy' : 'claude'} · ${String(x.project || '').split(/[\\/]/).pop()}`, grp, fam: family(x.model, x.source), model: modelName(x.model), u: uAdd(ZERO(), x.usage), tip: `${x.project}\n${x.session}` }); };
+  const sess = (x, grp) => { seen.add(x.session); rows.push({ name: `${srcTag(x)} · ${String(x.project || '').split(/[\\/]/).pop()}`, grp, fam: family(x.model, x.source), model: modelName(x.model), u: uAdd(ZERO(), x.usage), tip: `${x.project}\n${x.session}` }); };
   if (lead) sess(lead, 'lead');
   for (const m of (state.swarm && state.swarm.members) || []) {
     if (seen.has(m.conversation_id) || !m.usage) continue;
@@ -558,7 +627,7 @@ function renderSessionList() {
     const row = document.createElement('div');
     row.className = 'session-row' + (s.session === pickedSession ? ' picked' : '');
     row.innerHTML = `<span class="${s.active ? 'c-green' : 'dim'}">${s.active ? '●' : '○'}</span>
-      <span class="c-${family(s.model, s.source)}">[${s.source === 'agy' ? 'agy' : 'claude'}]</span>
+      <span class="c-${family(s.model, s.source)}">[${srcTag(s)}]</span>
       <b>${esc(s.project.split(/[\\/]/).pop())}</b> <span class="c-${family(s.model, s.source)}">${esc(modelName(s.model))}</span>
       <span class="dim">· ${sessTok(s)} · ${s.active ? 'live' : 'idle ' + fmtDur(s.idle_for_s)}</span>
       <div class="dim">${esc((s.task || '').slice(0, 110))}</div>`;
@@ -567,7 +636,7 @@ function renderSessionList() {
   }
   const s = state.sessions.find((x) => x.session === pickedSession);
   $('#session-run').hidden = !s;
-  if (s) $('#session-cli').value = s.source === 'agy' ? 'agy' : 'claude'; // a conversation resumes only in its own tool
+  if (s) $('#session-cli').value = srcTag(s); // a conversation resumes only in its own tool
   if (s) $('#session-run-title').textContent = `run in ${s.project} · ${s.session.slice(0, 8)}… (${s.model || 'unknown model'})`;
 }
 $('#lead').addEventListener('click', () => { const s = leadSession(); openSessionDialog(s && s.session); });
@@ -610,7 +679,7 @@ async function showLog(id) {
 
 // ---------- render loop ----------
 function renderAll() {
-  for (const fn of [renderLegend, renderLead, renderLayer, renderFan, renderBack, renderRail, renderPosts, renderLog, renderStatus, renderTokenStats]) {
+  for (const fn of [renderLegend, renderLead, renderLayer, renderFan, renderBack, renderRail, renderPosts, renderAgentsNow, renderProject, renderLog, renderStatus, renderTokenStats]) {
     try { fn(); } catch (e) { console.error(e); }
   }
   requestAnimationFrame(() => { try { drawWires(); } catch (e) { console.error(e); } });
@@ -623,7 +692,8 @@ async function refresh() {
   try {
     const s = await api('/api/state');
     Object.assign(state, { sessions: s.sessions, roster: s.roster, tasks: s.tasks, models: s.models, project: s.project,
-      agents: s.agents || { agents: [] }, board: s.board || { tasks: [] }, dispatch: s.dispatch, endpoints: s.endpoints || {}, swarm: s.swarm || null });
+      agents: s.agents || { agents: [] }, board: s.board || { tasks: [] }, dispatch: s.dispatch, endpoints: s.endpoints || {},
+      projectState: s.project_state || null, swarm: s.swarm || null });
     $('#cwd').textContent = '~/' + (s.project || '').split(/[\\/]/).filter(Boolean).pop();
     if (s.title) { $('#title').textContent = s.title.toUpperCase(); document.title = `${s.title} · swarm monitor`; }
     api('/api/cli-models').then((cm) => { state.cliModels = cm.models; updateModelSelect(); }).catch(() => {});
@@ -640,6 +710,7 @@ function connect() {
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === 'sessions') state.sessions = ev.data;
+    else if (ev.type === 'board') state.board = ev.data;
     else if (ev.type === 'roster') { state.roster = ev.data; renderRoster(); }
     else if (ev.type === 'tasks') state.tasks = ev.data;
     else if (ev.type === 'swarm') state.swarm = ev.data;

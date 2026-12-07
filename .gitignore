@@ -1,4 +1,12 @@
-data/
+board.json
+approvals.jsonl
+*.tmp
 __pycache__/
 *.pyc
-node_modules/
+.env
+data/
+empty-repo/
+empty-claude/
+empty-agy/
+empty-vibe/
+.pytest_cache/

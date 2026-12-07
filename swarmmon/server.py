@@ -6,8 +6,9 @@ import queue
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
-from . import agents, board, config, sessions, sources, tasks
+from . import agents, board, config, project, sessions, sources, tasks
 from .roster import read_roster, read_model_map, set_role_model
 
 
@@ -119,13 +120,15 @@ def _watcher_loop(interval=2.0):
 
 
 def all_sessions():
-    """Claude Code sessions + Antigravity conversations, newest first, plus a change fingerprint."""
+    """Claude Code + Antigravity + Vibe sessions, newest first, plus a change fingerprint."""
     ss, fp = sessions.scan_sessions()
     ag = sources.agy_sessions()
+    vb = sources.vibe_sessions()
     for x in ss:
         x.setdefault('source', 'claude')
-    merged = sorted(ss + ag, key=lambda x: x.get('mtime') or 0, reverse=True)
-    return merged, (fp, tuple((x['session'], x['mtime'], x['active']) for x in ag))
+    merged = sorted(ss + ag + vb, key=lambda x: x.get('mtime') or 0, reverse=True)
+    return merged, (fp, tuple((x['session'], x['mtime'], x['active']) for x in ag),
+                    tuple((x['session'], x['mtime'], x['active']) for x in vb))
 
 
 def start_watcher():
@@ -137,6 +140,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *a):  # quiet
         pass
+
+    # ---------- request guards ----------
+    def _host_ok(self):
+        """Host allowlist: localhost names + SWARM_ALLOWED_HOSTS (port stripped)."""
+        host = (self.headers.get('Host') or '').split(':')[0].strip('[]').lower()
+        return host in {'localhost', '127.0.0.1', '::1'} | config.ALLOWED_HOSTS
+
+    def _origin_ok(self):
+        """If Origin is present it must match the Host header (same page, no cross-site POST)."""
+        origin = self.headers.get('Origin')
+        if not origin:
+            return True
+        return urlsplit(origin).netloc == (self.headers.get('Host') or '')
+
+    def _guard_get(self):
+        if not self._host_ok() or not self._origin_ok():
+            self._json(403, {'error': 'forbidden'})
+            return False
+        return True
+
+    def _guard_post(self):
+        if not self._host_ok() or not self._origin_ok():
+            self._json(403, {'error': 'forbidden'})
+            return False
+        if (self.headers.get('Content-Type') or '').split(';')[0].strip() != 'application/json':
+            self._json(403, {'error': 'content-type must be application/json'})
+            return False
+        if self.headers.get('X-Swarm-Token') != config.TOKEN:
+            self._json(403, {'error': 'bad or missing X-Swarm-Token'})
+            return False
+        return True
 
     # ---------- helpers ----------
     def _json(self, status, obj):
@@ -165,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         with open(full, 'rb') as fh:
             data = fh.read()
+        if path == '/index.html':  # inject the per-process token for the UI's POSTs
+            data = data.replace(b'__SWARM_TOKEN__', config.TOKEN.encode())
         self.send_response(200)
         self.send_header('Content-Type', MIME.get(os.path.splitext(full)[1], 'application/octet-stream'))
         self.send_header('Content-Length', str(len(data)))
@@ -175,6 +211,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- routes ----------
     def do_GET(self):
         path = self.path.split('?')[0]
+        if not self._guard_get():
+            return
         try:
             if path == '/api/state':
                 ss, _ = all_sessions()
@@ -184,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
                                         'dispatch': config.DISPATCH,
                                         'agents': agents.rows() if config.AGENTS else {'session': None, 'agents': []},
                                         'board': board.load(), 'endpoints': sources.status(),
+                                        'project_state': project.state(),
                                         'swarm': sources.agy_swarm()})
             if path == '/api/events':
                 return self._sse()
@@ -192,6 +231,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {'log': tasks.read_log(tid)})
             if path == '/api/health':
                 return self._json(200, {'ok': True})
+            if path == '/api/board':
+                return self._json(200, board.load())
             if path == '/api/cli-models':
                 return self._json(200, {'models': _cli_models_cache})
             return self._static(path)
@@ -200,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split('?')[0]
+        if not self._guard_post():
+            return
         try:
             if path == '/api/tasks':
                 body = self._body()
@@ -227,6 +270,13 @@ class Handler(BaseHTTPRequestHandler):
                 tid = path.split('/')[3]
                 ok = tasks.stop_task(tid)
                 return self._json(200, {'ok': ok})
+            if path == '/api/board/approve':
+                body = self._body()
+                t = board.approve(body.get('id', ''))
+                if t is None:
+                    return self._json(404, {'error': 'nothing to approve'})
+                broadcast('board', board.load())
+                return self._json(200, {'task': t, 'board': board.load()})
             return self._json(404, {'error': 'not found'})
         except PermissionError as e:
             return self._json(403, {'error': str(e)})
@@ -249,6 +299,7 @@ class Handler(BaseHTTPRequestHandler):
             ss, _ = all_sessions()
             self.wfile.write(f"data: {json.dumps({'type': 'sessions', 'data': ss})}\n\n".encode())
             self.wfile.write(f"data: {json.dumps({'type': 'tasks', 'data': tasks.list_tasks()})}\n\n".encode())
+            self.wfile.write(f"data: {json.dumps({'type': 'board', 'data': board.load()})}\n\n".encode())
             while True:
                 try:
                     msg = q.get(timeout=15)
@@ -263,17 +314,18 @@ class Handler(BaseHTTPRequestHandler):
                 _sse_queues.discard(q)
 
 
-def serve(port=8377):
+def serve(port=8377, host='127.0.0.1'):
     tasks.load()
     tasks.on_event(lambda et, pl: broadcast(et, pl))
     tasks.start_worker()
     start_watcher()
     sources.start_prober()
     start_model_refresher()
-    httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
-    print(f'Swarm Monitor listening on http://localhost:{port}')
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    print(f'Swarm Monitor listening on http://{host}:{port}')
     print(f'Watching sessions in {sessions.PROJECTS_DIR}')
     print(f'Antigravity conversations in {config.AGY_HOME}' + ('' if config.AGY else ' (off)'))
+    print(f'Vibe sessions in {config.VIBE_HOME / "logs" / "session"}' + ('' if config.VIBE else ' (off)'))
     print(f'Ollama at {config.OLLAMA_URL}; LLM proxy: {config.LLM_PROXY or "off (set SWARM_LLM_PROXY)"}')
     print(f'Dispatching tasks in {config.PROJECT}')
     httpd.serve_forever()

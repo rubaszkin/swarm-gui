@@ -1,0 +1,26 @@
+# swarm-monitor as a separate container. Settings in .env (see .env.example).
+services:
+  swarm-monitor:
+    build: .
+    image: swarm-monitor:latest
+    container_name: swarm-monitor
+    restart: unless-stopped
+    ports:
+      # published on localhost only by default; the page is protected by the token, not a login
+      - "${SWARM_BIND:-127.0.0.1}:${SWARM_PORT:-8377}:8377"
+    environment:
+      SWARM_TITLE: ${SWARM_TITLE:-}
+      SWARM_SLUG: ${SWARM_SLUG:-}
+      SWARM_HOURS: ${SWARM_HOURS:-12}
+      SWARM_AGENTS: ${SWARM_AGENTS:-1}
+      SWARM_DISPATCH: "0"
+    volumes:
+      - ${SWARM_DATA:-./data}:/data
+      - ${SWARM_REPO:-./empty-repo}:/repo:ro
+      - ${CLAUDE_PROJECTS:-./empty-claude}:/claude:ro
+      - ${AGY_HOME:-./empty-agy}:/agy:ro
+      - ${VIBE_HOME:-./empty-vibe}:/vibe:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

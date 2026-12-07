@@ -28,6 +28,9 @@ ALLOWED_HOSTS = {h.strip().lower() for h in (os.environ.get('SWARM_ALLOWED_HOSTS
 # Antigravity CLI (agy) data folder: history.jsonl + conversations/*.db; SWARM_AGY=0 hides agy sessions
 AGY_HOME = Path(os.environ.get('AGY_HOME') or Path.home() / '.gemini' / 'antigravity-cli')
 AGY = os.environ.get('SWARM_AGY', '1') != '0'
+# Mistral Vibe sessions: ~/.vibe/logs/session/session_*/; SWARM_VIBE=0 hides them
+VIBE_HOME = Path(os.environ.get('VIBE_HOME') or Path.home() / '.vibe')
+VIBE = os.environ.get('SWARM_VIBE', '1') != '0'
 
 
 def _ollama_url(raw):

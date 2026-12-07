@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="swarm-token" content="__SWARM_TOKEN__" />
   <title>Swarm Monitor</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -55,6 +56,16 @@
       <div class="posts-grid"><div id="posts" class="posts"></div><div id="message" class="message"></div></div>
     </fieldset>
 
+    <fieldset class="log agents-box">
+      <legend>agents now <span class="dim">· subagents of the newest session · idle over 5 min is flagged</span></legend>
+      <div id="agents-now"></div>
+    </fieldset>
+
+    <fieldset class="log project-box">
+      <legend>project <span class="dim">· git, STATUS / REVIEW / DB_TASKS / HANDOFF</span></legend>
+      <div id="project-panel"></div>
+    </fieldset>
+
     <fieldset class="log">
       <legend>session log</legend>
       <div id="log-rows"></div>
@@ -105,6 +116,7 @@
         <select id="session-cli">
           <option value="claude">claude (resume -r)</option>
           <option value="agy">agy (resume -r)</option>
+          <option value="vibe">vibe (continue)</option>
         </select>
         <button id="btn-session-run" class="tbtn">run in session</button>
       </div>
@@ -120,6 +132,15 @@
       <tfoot id="tok-foot"></tfoot>
     </table>
     <form method="dialog"><button class="tbtn">close</button></form>
+  </dialog>
+
+  <dialog id="approve-dialog">
+    <h2>approve <span class="dim">· record this on the board and in approvals.jsonl</span></h2>
+    <div id="approve-body"></div>
+    <div class="row">
+      <button id="btn-approve-yes" class="tbtn">approve</button>
+      <form method="dialog"><button class="tbtn">cancel</button></form>
+    </div>
   </dialog>
 
   <dialog id="log-dialog">

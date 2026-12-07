@@ -33,7 +33,26 @@ and fixes the security issues found in review.
   members as fan cards, and a posts list plus the selected message. Claude session paths are now decoded against the disk
   (`sessions.decode_project`) and taken from the transcript `cwd`.
 
-## Remaining steps (in order)
+## Remaining steps
+All steps done on `drubaszkin/swarm-look` (merged to main):
+1. server.py: 127.0.0.1 default, X-Swarm-Token on every POST (injected as <meta name="swarm-token">),
+   Content-Type: application/json, Origin == Host, Host allowlist (+SWARM_ALLOWED_HOSTS),
+   GET /api/board, POST /api/board/approve {id}, board/agents/project_state in /api/state,
+   403 on dispatch when disabled.
+2. web/: Board panel with approve button + confirm dialog; Agents "Now" cards (warn after 5 min idle);
+   Project panel.
+3. swarm_monitor.py: --host --port(8377) --project --data --claude-projects --project-slug --no-agents
+   --no-dispatch --no-agy --agy-home --no-vibe --vibe-home --title --hours;
+   subcommand `board show|request|set|remove|approvals [--pending]`.
+4. Node app deleted (server.js, src/, public/, package.json, test-e2e.mjs, test-project.mjs, swarm/);
+   roster defaults moved to swarmmon/models.default.json.
+5. Dockerfile, docker-compose.yml, .env.example, deploy.sh, start.cmd/stop.cmd/install-autostart.cmd,
+   board.example.json, .gitattributes, .gitignore (from branch `swarm` of rubaszkin/tenders).
+6. test_monitor.py rewritten as unittest: 11 tests (state, token injection, approve, 403s,
+   dispatch disabled, _build_cmd) — all pass.
+7. README rewritten.
+
+## Old remaining steps (in order)
 1. `server.py`: bind 127.0.0.1 by default; every POST needs header `X-Swarm-Token` == `config.TOKEN`
    (inject into index.html as `<meta name="swarm-token">`), `Content-Type: application/json`, Origin == Host;
    Host allowlist (localhost, 127.0.0.1, [::1] + `SWARM_ALLOWED_HOSTS`); add `GET /api/board`,

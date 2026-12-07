@@ -164,6 +164,195 @@ def agy_tokens(cid):
     return st['usage']
 
 
+# ---------------------------------------------------------------- vibe
+_vibe_cache = {}  # session id -> (fingerprint, row)
+_VIBE_TEXT_RE = re.compile(chr(34) + "text" + chr(34) + r"\s*:\s*" + chr(34) + "([^" + chr(34) + "]{4,400})" + chr(34))
+
+
+def _vibe_last_text(journal_dir, nbytes=65536):
+    """Newest journal file's last text chunk, as the session's last_event."""
+    try:
+        files = sorted(journal_dir.glob('*.jsonl'), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return None
+    if not files:
+        return None
+    try:
+        with open(files[-1], 'rb') as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - nbytes))
+            chunk = fh.read().decode('utf-8', 'replace')
+    except OSError:
+        return None
+    matches = _VIBE_TEXT_RE.findall(chunk)
+    for m in reversed(matches):
+        t = m.encode().decode('unicode_escape', 'replace').strip()
+        if len(t) > 20 and not t.startswith('{'):
+            return t[:120]
+    return None
+
+
+def _vibe_unified_row(sdir):
+    """One unified-store session: <VIBE_HOME>/logs/session/unified/<id>/."""
+    sid = sdir.name
+    ls_path = sdir / 'listing-summary.json'
+    meta_path = sdir / 'meta.json'
+    try:
+        ls_st = ls_path.stat()
+        meta_st = meta_path.stat()
+        j_mtime = max((p.stat().st_mtime for p in (sdir / 'journal').glob('*.jsonl')), default=0)
+    except OSError:
+        return None
+    mtime = max(ls_st.st_mtime, meta_st.st_mtime, j_mtime)
+    fp = (ls_st.st_mtime, ls_st.st_size, meta_st.st_mtime, meta_st.st_size, j_mtime)
+    hit = _vibe_cache.get(sid)
+    if hit and hit[0] == fp:
+        return hit[1]
+    cwd = model = title = preview = status = None
+    usage = {'input': 0, 'output': 0, 'cache_read': 0, 'cache_creation': 0}
+    tokens_known = False
+    try:
+        with open(ls_path, encoding='utf-8', errors='replace') as fh:
+            ls = json.load(fh)
+        entry = (ls.get('entry') or {})
+        sess = entry.get('session') or {}
+        meta = entry.get('metadata') or {}
+        cwd = meta.get('cwd') or ''
+        model = meta.get('active_model')
+        title = sess.get('title')
+        preview = sess.get('preview')
+        status = (sess.get('status') or {}).get('type')
+        tu = sess.get('tokenUsage') or {}
+        usage['input'] = int(tu.get('inputTokens') or 0)
+        usage['output'] = int(tu.get('outputTokens') or 0)
+        usage['cache_read'] = int(tu.get('cachedInputTokens') or 0)
+        tokens_known = bool(tu)
+    except (OSError, ValueError):
+        pass
+    if not cwd or not model:
+        try:
+            with open(meta_path, encoding='utf-8', errors='replace') as fh:
+                m = json.load(fh)
+            cwd = cwd or (m.get('environment') or {}).get('working_directory') or ''
+            model = model or (m.get('config') or {}).get('active_model')
+            title = title or m.get('title')
+        except (OSError, ValueError):
+            pass
+    last_event = _vibe_last_text(sdir / 'journal')
+    row = {
+        'source': 'vibe', 'session': sid, 'project': cwd, 'cwd': cwd or None,
+        'model': model, 'usage': usage, 'task': preview or title,
+        'last_event': last_event or (f'vibe ({status})' if status else None),
+        'last_ts': None, 'messages': 0, 'mtime': mtime,
+        'total_tokens': sum(usage.values()), 'tokens_known': tokens_known,
+    }
+    _vibe_cache[sid] = (fp, row)
+    return row
+
+
+def _vibe_legacy_row(d):
+    """Old format: <VIBE_HOME>/logs/session/session_*/messages.jsonl + meta.json."""
+    msg = d / 'messages.jsonl'
+    meta = d / 'meta.json'
+    try:
+        m_st = meta.stat()
+        g_st = msg.stat()
+    except OSError:
+        return None
+    sid = d.name[len('session_'):]
+    fp = (m_st.st_mtime, m_st.st_size, g_st.st_mtime, g_st.st_size)
+    hit = _vibe_cache.get(sid)
+    if hit and hit[0] == fp:
+        return hit[1]
+    model = cwd = title = None
+    usage = {'input': 0, 'output': 0, 'cache_read': 0, 'cache_creation': 0}
+    tokens_known = False
+    try:
+        with open(meta, encoding='utf-8', errors='replace') as fh:
+            m = json.load(fh)
+        model = (m.get('config') or {}).get('active_model')
+        cwd = (m.get('environment') or {}).get('working_directory') or ''
+        title = m.get('title')
+        stats = m.get('stats') or {}
+        usage['input'] = int(stats.get('session_prompt_tokens') or 0)
+        usage['output'] = int(stats.get('session_completion_tokens') or 0)
+        usage['cache_read'] = int(stats.get('session_cached_tokens') or 0)
+        tokens_known = bool(stats)
+    except (OSError, ValueError):
+        pass
+    task = last_event = None
+    messages = 0
+    try:
+        with open(msg, encoding='utf-8', errors='replace') as fh:
+            for line in fh:
+                line = line.strip()
+                if not line.startswith('{'):
+                    continue
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                role = ev.get('role')
+                if role == 'user':
+                    messages += 1
+                    text = ev.get('content')
+                    text = text if isinstance(text, str) else ''
+                    if task is None and text.strip():
+                        task = text.strip()[:200]
+                    last_event = 'user: ' + text[:120]
+                elif role == 'assistant':
+                    messages += 1
+                    tools = [c.get('function', {}).get('name', '?') for c in (ev.get('tool_calls') or [])]
+                    reasoning = (ev.get('reasoning_content') or '')[:120]
+                    last_event = 'assistant: ' + (reasoning or (f"tools: {', '.join(tools)}" if tools else 'ok'))
+                elif role == 'tool':
+                    messages += 1
+                    last_event = 'tool: ' + str(ev.get('name') or '')[:120]
+    except OSError:
+        pass
+    row = {
+        'source': 'vibe', 'session': sid, 'project': cwd, 'cwd': cwd or None,
+        'model': model, 'usage': usage, 'task': task or title, 'last_event': last_event,
+        'last_ts': None, 'messages': messages, 'mtime': g_st.st_mtime,
+        'total_tokens': sum(usage.values()), 'tokens_known': tokens_known,
+    }
+    _vibe_cache[sid] = (fp, row)
+    return row
+
+
+def vibe_sessions():
+    """Mistral Vibe sessions (unified store + legacy session_* dirs), shaped like the other sources."""
+
+    if not config.VIBE:
+        return []
+    base = config.VIBE_HOME / 'logs' / 'session'
+    now = time.time()
+    out = []
+    try:
+        unified = base / 'unified'
+        if unified.is_dir():
+            for d in unified.iterdir():
+                if not d.is_dir() or d.name.startswith('.'):
+                    continue
+                row = _vibe_unified_row(d)
+                if row and now - row['mtime'] <= config.HOURS * 3600 * 14:
+                    row['active'] = now - row['mtime'] < ACTIVE_WINDOW_S
+                    row['idle_for_s'] = int(now - row['mtime'])
+                    out.append(row)
+        for d in base.iterdir():
+            if not (d.is_dir() and d.name.startswith('session_')):
+                continue
+            row = _vibe_legacy_row(d)
+            if row and now - row['mtime'] <= config.HOURS * 3600 * 14:
+                row['active'] = now - row['mtime'] < ACTIVE_WINDOW_S
+                row['idle_for_s'] = int(now - row['mtime'])
+                out.append(row)
+    except OSError:
+        return []
+    return out
+
+
 # ---------------------------------------------------------------- HTTP probes
 def _get_json(url, key=None, timeout=2.0):
     req = urllib.request.Request(url, headers={'Accept': 'application/json'})
