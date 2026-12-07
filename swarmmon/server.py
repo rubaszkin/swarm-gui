@@ -301,6 +301,10 @@ class Handler(BaseHTTPRequestHandler):
                 tid = path.split('/')[3]
                 ok = tasks.stop_task(tid)
                 return self._json(200, {'ok': ok})
+            if path == '/api/tasks/clear-errors':
+                removed = tasks.clear_errors()
+                broadcast('tasks', tasks.list_tasks())
+                return self._json(200, {'removed': removed})
             if path == '/api/board/approve':
                 body = self._body()
                 t = board.approve(body.get('id', ''))

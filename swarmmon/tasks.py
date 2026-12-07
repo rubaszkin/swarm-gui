@@ -83,6 +83,21 @@ def list_tasks():
         return [_public(t) for t in _tasks]
 
 
+def clear_errors():
+    """Drop finished error tasks from the board (the alerts tab's Clear Errors button)."""
+    with _lock:
+        before = len(_tasks)
+        kept = [t for t in _tasks if t.get('status') != 'error']
+        removed = before - len(kept)
+        if removed:
+            _tasks[:] = kept
+            _by_id.clear()
+            for t in _tasks:
+                _by_id[t['id']] = t
+            _persist()
+    return removed
+
+
 def get_task(tid):
     with _lock:
         return _public(_by_id[tid]) if tid in _by_id else None

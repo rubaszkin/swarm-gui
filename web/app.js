@@ -145,6 +145,7 @@ function renderAlerts() {
   el.hidden = false;
   $('#alerts-n').textContent = `${errs.length} err · ${warns.length} warn`;
   $('#alerts-warn-hd').textContent = warns.length ? '· WARNINGS' : '';
+  $('#btn-clear-errors').style.display = errs.length ? '' : 'none';
   const row = (t, kind) => `<div class="alrow ${kind}" data-task="${t.id}" title="${esc(t.prompt || '')}">
     <span class="${kind === 'err' ? 'c-red' : 'c-yellow'}">${kind === 'err' ? '✕' : '⚠'}</span>
     <span class="c-${family(t.model, t.cli)}">${esc(t.cli)}</span>
@@ -152,6 +153,11 @@ function renderAlerts() {
   $('#alerts-body').innerHTML = errs.map((t) => row(t, 'err')).join('') + warns.map((t) => row(t, 'warn')).join('');
   el.querySelectorAll('[data-task]').forEach((r) => (r.onclick = () => showLog(r.dataset.task)));
 }
+
+$('#btn-clear-errors').addEventListener('click', async () => {
+  try { await api('/api/tasks/clear-errors', { method: 'POST', body: '{}' }); await refresh(); }
+  catch (e) { alert(e.message); }
+});
 
 // ---------- subagent fan-out ----------
 function fanItems() {
