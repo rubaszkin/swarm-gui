@@ -7,7 +7,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import config, sessions, tasks
+from . import agents, board, config, sessions, sources, tasks
 from .roster import read_roster, read_model_map, set_role_model
 
 
@@ -45,11 +45,10 @@ def _refresh_cli_models():
 
 
 def start_model_refresher():
-    _refresh_cli_models()  # populate once at startup
-    def loop():
+    def loop():  # first fill right away, in the background: agy/ollama/lms listings can take seconds
         while True:
-            time.sleep(30)
             _refresh_cli_models()
+            time.sleep(30)
     threading.Thread(target=loop, daemon=True).start()
 
 
@@ -57,17 +56,24 @@ def cli_models():
     """All possible models per installed CLI: full claude IDs, vibe catalog, live ollama/lms."""
     out = {
         'claude': CLAUDE_MODELS,
-        'agy': list(CLAUDE_MODELS),
+        'agy': [],
         'vibe': _vibe_catalog(),
         'ollama': [],
         'lms': [],
+        'proxy': sources.proxy_probe().get('models') or [],
     }
+    try:
+        import subprocess
+        r = subprocess.run(['agy', 'models'], capture_output=True, text=True, timeout=30, creationflags=config.NO_WINDOW)
+        out['agy'] = [l.split('	')[0].strip() for l in r.stdout.splitlines() if '	' in l]
+    except Exception:
+        pass
     try:
         import subprocess
         r = subprocess.run(['ollama', 'list'], capture_output=True, text=True, timeout=20, creationflags=config.NO_WINDOW)
         out['ollama'] = [l.split()[0] for l in r.stdout.splitlines()[1:] if l.strip()]
     except Exception:
-        pass
+        out['ollama'] = sources.ollama_probe().get('models') or []  # no CLI: ask the server
     try:
         import subprocess
         r = subprocess.run(['lms', 'ls'], capture_output=True, text=True, timeout=20, creationflags=config.NO_WINDOW)
@@ -95,16 +101,31 @@ def broadcast(etype, payload):
 
 
 def _watcher_loop(interval=2.0):
-    last_fp = None
+    last_fp = last_sw = None
     while True:
         try:
-            ss, fp = sessions.scan_sessions()
+            ss, fp = all_sessions()
             if fp != last_fp:
                 last_fp = fp
                 broadcast('sessions', ss)
+            sw = sources.agy_swarm()
+            sw_fp = sw and (sw['id'], sw['head'], tuple((m['name'], m['status'], m['activity']) for m in sw['members']))
+            if sw_fp != last_sw:
+                last_sw = sw_fp
+                broadcast('swarm', sw)
         except Exception:
             pass
         time.sleep(interval)
+
+
+def all_sessions():
+    """Claude Code sessions + Antigravity conversations, newest first, plus a change fingerprint."""
+    ss, fp = sessions.scan_sessions()
+    ag = sources.agy_sessions()
+    for x in ss:
+        x.setdefault('source', 'claude')
+    merged = sorted(ss + ag, key=lambda x: x.get('mtime') or 0, reverse=True)
+    return merged, (fp, tuple((x['session'], x['mtime'], x['active']) for x in ag))
 
 
 def start_watcher():
@@ -156,10 +177,14 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         try:
             if path == '/api/state':
-                ss, _ = sessions.scan_sessions()
+                ss, _ = all_sessions()
                 return self._json(200, {'roster': read_roster(), 'models': read_model_map(),
                                         'sessions': ss, 'tasks': tasks.list_tasks(),
-                                        'project': tasks.PROJECT_CWD})
+                                        'project': str(config.PROJECT), 'title': config.title(),
+                                        'dispatch': config.DISPATCH,
+                                        'agents': agents.rows() if config.AGENTS else {'session': None, 'agents': []},
+                                        'board': board.load(), 'endpoints': sources.status(),
+                                        'swarm': sources.agy_swarm()})
             if path == '/api/events':
                 return self._sse()
             if path.startswith('/api/tasks/') and path.endswith('/log'):
@@ -168,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/health':
                 return self._json(200, {'ok': True})
             if path == '/api/cli-models':
-                return self._json(200, {'models': _cli_models_cache or cli_models()})
+                return self._json(200, {'models': _cli_models_cache})
             return self._static(path)
         except Exception as e:
             return self._json(500, {'error': str(e)})
@@ -197,12 +222,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(400, {'error': 'role and model are required'})
                 updated = set_role_model(role, model, body.get('cli'))
                 broadcast('roster', read_roster())
-                return self._json(200, {'role': role, 'model': updated['mistral'], 'cli': updated.get('cli'), 'roster': read_roster()})
+                return self._json(200, {'role': role, 'model': updated.get('model'), 'cli': updated.get('cli'), 'roster': read_roster()})
             if path.startswith('/api/tasks/') and path.endswith('/stop'):
                 tid = path.split('/')[3]
                 ok = tasks.stop_task(tid)
                 return self._json(200, {'ok': ok})
             return self._json(404, {'error': 'not found'})
+        except PermissionError as e:
+            return self._json(403, {'error': str(e)})
         except ValueError as e:
             return self._json(400, {'error': str(e)})
         except Exception as e:
@@ -219,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
             _sse_queues.add(q)
         try:
             # send current snapshot immediately
-            ss, _ = sessions.scan_sessions()
+            ss, _ = all_sessions()
             self.wfile.write(f"data: {json.dumps({'type': 'sessions', 'data': ss})}\n\n".encode())
             self.wfile.write(f"data: {json.dumps({'type': 'tasks', 'data': tasks.list_tasks()})}\n\n".encode())
             while True:
@@ -241,9 +268,12 @@ def serve(port=8377):
     tasks.on_event(lambda et, pl: broadcast(et, pl))
     tasks.start_worker()
     start_watcher()
+    sources.start_prober()
     start_model_refresher()
     httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     print(f'Swarm Monitor listening on http://localhost:{port}')
     print(f'Watching sessions in {sessions.PROJECTS_DIR}')
-    print(f'Dispatching tasks in {tasks.PROJECT_CWD}')
+    print(f'Antigravity conversations in {config.AGY_HOME}' + ('' if config.AGY else ' (off)'))
+    print(f'Ollama at {config.OLLAMA_URL}; LLM proxy: {config.LLM_PROXY or "off (set SWARM_LLM_PROXY)"}')
+    print(f'Dispatching tasks in {config.PROJECT}')
     httpd.serve_forever()

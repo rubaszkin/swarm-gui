@@ -6,12 +6,14 @@ import json
 import os
 import queue
 import re
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
 
-from . import config, roster
+from . import config, roster, sources
 
 
 def _data_dir():
@@ -84,7 +86,7 @@ def get_task(tid):
         return _public(_by_id[tid]) if tid in _by_id else None
 
 
-CLIS = ['claude', 'agy', 'vibe', 'ollama', 'lms']
+CLIS = ['claude', 'agy', 'vibe', 'ollama', 'lms', 'proxy']
 
 
 def add_task(prompt, agent=None, cli='claude', model=None, clis=None, session=None, batch=None):
@@ -109,7 +111,7 @@ def add_task(prompt, agent=None, cli='claude', model=None, clis=None, session=No
         raise ValueError('bad model name')
     if not model and agent:
         model = roster.model_for(agent, cli)
-    if not model and cli in ('ollama', 'lms'):
+    if not model and cli in ('ollama', 'lms', 'proxy'):
         model = default_local_model(cli)
     t = {
         'id': uuid.uuid4().hex[:12],
@@ -183,8 +185,14 @@ def _role_prompt_file(role):
 
 
 def default_local_model(cli):
-    """First locally available model for ollama / lms."""
+    """First available model for ollama / lms / proxy."""
     try:
+        if cli == 'proxy':
+            models = sources.proxy_probe().get('models') or []
+            return models[0] if models else None
+        if cli == 'ollama' and not shutil.which('ollama'):
+            models = sources.ollama_probe().get('models') or []
+            return models[0] if models else None
         if cli == 'ollama':
             out = subprocess.run(['ollama', 'list'], capture_output=True, text=True, timeout=15, creationflags=config.NO_WINDOW).stdout
             for line in out.splitlines()[1:]:
@@ -239,7 +247,17 @@ def _build_cmd(t):
     if t['cli'] == 'ollama':
         if not model:
             raise ValueError('ollama requires a model (ollama list)')
-        return ['ollama', 'run', model, prompt, '--verbose']
+        if shutil.which('ollama'):
+            return ['ollama', 'run', model, prompt, '--verbose']
+        # no CLI here (e.g. Ollama on another box or in Docker): its OpenAI-compatible API
+        return _llmcall(config.OLLAMA_URL + '/v1', model, t, prompt)
+    if t['cli'] == 'proxy':
+        base = sources.proxy_base()
+        if not base:
+            raise ValueError('no LLM proxy configured (set SWARM_LLM_PROXY)')
+        if not model:
+            raise ValueError('proxy requires a model (see its /v1/models)')
+        return _llmcall(base, model, t, prompt, key_env='SWARM_LLM_PROXY_KEY')
     if t['cli'] == 'lms':
         if not model:
             raise ValueError('lms requires a model (lms ls)')
@@ -248,6 +266,15 @@ def _build_cmd(t):
             args += ['-s', _role_prompt_file(t['agent'])]
         return args
     raise ValueError(f"unsupported cli: {t['cli']}")
+
+
+def _llmcall(base, model, t, prompt, key_env=None):
+    args = [sys.executable, '-m', 'swarmmon.llmcall', '--base', base, '--model', model]
+    if key_env:
+        args += ['--key-env', key_env]
+    if t.get('agent'):
+        args += ['--system-file', _role_prompt_file(t['agent'])]
+    return args + ['--', prompt]
 
 
 def _add_usage(tokens, usage):
@@ -327,7 +354,8 @@ def _run_one(t):
         log.flush()
         try:
             cmd = _build_cmd(t)
-            proc = subprocess.Popen(cmd, cwd=str(config.PROJECT), stdout=subprocess.PIPE,
+            env = dict(os.environ, PYTHONPATH=str(config.BASE_DIR) + os.pathsep + os.environ.get('PYTHONPATH', ''))
+            proc = subprocess.Popen(cmd, cwd=str(config.PROJECT), env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding='utf-8',
                                     errors='replace', creationflags=config.NO_WINDOW)
             with _lock:

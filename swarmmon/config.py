@@ -25,6 +25,23 @@ HOURS = int(os.environ.get('SWARM_HOURS') or 12)
 TITLE = os.environ.get('SWARM_TITLE') or ''
 # extra host names the page may be opened under (comma list); localhost names always allowed
 ALLOWED_HOSTS = {h.strip().lower() for h in (os.environ.get('SWARM_ALLOWED_HOSTS') or '').split(',') if h.strip()}
+# Antigravity CLI (agy) data folder: history.jsonl + conversations/*.db; SWARM_AGY=0 hides agy sessions
+AGY_HOME = Path(os.environ.get('AGY_HOME') or Path.home() / '.gemini' / 'antigravity-cli')
+AGY = os.environ.get('SWARM_AGY', '1') != '0'
+
+
+def _ollama_url(raw):
+    raw = (raw or '127.0.0.1:11434').strip().rstrip('/')
+    if '://' not in raw:
+        raw = 'http://' + raw
+    return raw.replace('://0.0.0.0', '://127.0.0.1')
+
+
+# Ollama server (same variable the ollama CLI reads)
+OLLAMA_URL = _ollama_url(os.environ.get('OLLAMA_HOST'))
+# any OpenAI-compatible endpoint (LiteLLM, vLLM, LM Studio server, OpenRouter...); '' = off.
+# Its key, if needed, goes in SWARM_LLM_PROXY_KEY.
+LLM_PROXY = (os.environ.get('SWARM_LLM_PROXY') or '').strip()
 # per-process secret: every POST must carry it (X-Swarm-Token header)
 TOKEN = secrets.token_urlsafe(24)
 

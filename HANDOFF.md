@@ -15,6 +15,23 @@ and fixes the security issues found in review.
   (old `mistral` key still read); tech-writer fixed to agy/haiku.
 - `swarmmon/tasks.py`: paths via config, `SWARM_DISPATCH=0` blocks dispatch, role/session/model validation.
 - Every subprocess uses `creationflags=config.NO_WINDOW` (no console windows popping up under pythonw).
+- Branch `drubaszkin/swarm-look` (on top of this one): `web/` redone after `swarm-example.png`. It has a terminal-style
+  diagram with these parts: lead session, dispatch layer, subagent fan-out, back to lead, the board as the left rail,
+  the session log, and a prompt line with a status bar. The board is shown read-only there; approving still waits on step 1.
+- `swarmmon/sources.py`: Antigravity (agy) conversations from `AGY_HOME` (default `~/.gemini/antigravity-cli`:
+  `history.jsonl` + `conversations/<id>.db` mtime/model; agy records no token counts; `SWARM_AGY=0` hides them),
+  merged into the sessions list (`source: 'agy'|'claude'`). It also checks Ollama (`OLLAMA_HOST`, `/api/tags`, `/api/ps`)
+  and an OpenAI-compatible LLM proxy (`SWARM_LLM_PROXY`, key in `SWARM_LLM_PROXY_KEY`) every 10 s and puts both
+  into `/api/state.endpoints`.
+- `swarmmon/llmcall.py`: streams one chat completion. It is used by the new `proxy` CLI and by `ollama` when no
+  ollama binary is on PATH. `cli-models` lists `agy models`, Ollama and the proxy's `/v1/models`.
+
+- agy native swarm (`sources.agy_swarm()`, in `/api/state.swarm` + SSE `swarm`): reads
+  `<AGY_HOME>/brain/<coordinatorConv>/.system_generated/swarm/{members.json,board.jsonl,plan.json}` and each member's
+  `brain/<conv>/.system_generated/logs/transcript.jsonl` tail (parked in `swarm_wait` / ended on a reply = waiting).
+  It picks the swarm whose coordinator workspace is `SWARM_PROJECT`, else the newest one. The UI shows the plan Overview in the rail,
+  members as fan cards, and a posts list plus the selected message. Claude session paths are now decoded against the disk
+  (`sessions.decode_project`) and taken from the transcript `cwd`.
 
 ## Remaining steps (in order)
 1. `server.py`: bind 127.0.0.1 by default; every POST needs header `X-Swarm-Token` == `config.TOKEN`

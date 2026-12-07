@@ -3,102 +3,129 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Swarm Monitor — live agent activity</title>
+  <title>Swarm Monitor</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">🐝</span>
-      <h1>Swarm Monitor</h1>
-      <span id="conn" class="conn off">connecting…</span>
-    </div>
-    <div class="topbar-actions">
-      <span id="live-counts" class="proj"></span>
-      <span id="proj" class="proj"></span>
-      <button id="btn-refresh" class="btn small">↻ Refresh</button>
-    </div>
-  </header>
+  <div class="screen">
+    <header class="title">
+      <div class="title-row">
+        <b id="title">SWARM MONITOR</b>
+        <span id="work-state" class="work-state idle">○ waiting</span>
+        <span id="conn" class="conn off">○ connecting</span>
+      </div>
+      <div class="facts">
+        <span title="folder this monitor watches (SWARM_PROJECT)"><span class="dim">folder</span> <b id="t-folder">?</b></span>
+        <span class="sep">·</span>
+        <span title="tool and model of the lead session"><span class="dim">cli</span> <b id="t-cli">?</b></span>
+        <span class="sep">·</span>
+        <span id="t-subs-tip"><span class="dim">subagents</span> <b id="t-subs" class="c-haiku">0</b></span>
+        <span class="sep">·</span>
+        <span id="t-run-tip"><span class="dim">running</span> <b id="t-run" class="c-green">0</b></span>
+        <span class="sep">·</span>
+        <span id="t-wait-tip"><span class="dim">waiting</span> <b id="t-wait" class="c-brown">0</b></span>
+      </div>
+    </header>
 
-  <div class="layout">
-    <div class="col-stack span8">
-      <section class="panel">
-        <h2>Running now <span class="hint">(active Claude sessions)</span> <span id="refresh-info" class="hint"></span>
-          <button id="btn-all-sessions" class="btn small">all sessions ▾</button></h2>
-        <div id="sessions" class="sessions"></div>
+    <div class="legend" id="legend"></div>
+
+    <main class="diagram" id="diagram">
+      <svg id="wires" class="wires"></svg>
+
+      <!-- left: the board, read top to bottom like the advisor rail -->
+      <aside class="rail box c-opus-b" id="rail">
+        <div class="rail-head">
+          <div class="c-opus b" id="rail-title">TASK BOARD</div>
+          <div class="c-opus" id="rail-sub">request · approvals</div>
+        </div>
+        <div id="rail-body" class="rail-body"></div>
+      </aside>
+
+      <section class="flow">
+        <div class="box lead" id="lead"></div>
+        <div class="box layer" id="layer"></div>
+        <div class="delegate" id="delegate">delegate to subagents</div>
+        <div class="fan" id="fan"></div>
+        <div class="box back" id="back"></div>
       </section>
+    </main>
 
-      <section class="panel">
-        <h2>Dispatch task</h2>
-        <textarea id="task-prompt" rows="3" placeholder="Task for a swarm role… (Ctrl+Enter to send)"></textarea>
-        <div class="composer-row">
-          <select id="task-agent"></select>
-          <div id="cli-picker" class="cli-picker">
-            <label><input type="checkbox" value="claude" /> claude</label>
-            <label><input type="checkbox" value="agy" /> agy</label>
-            <label><input type="checkbox" value="vibe" checked /> mistral (vibe)</label>
-            <label><input type="checkbox" value="ollama" /> ollama</label>
-            <label><input type="checkbox" value="lms" /> lm studio</label>
-          </div>
-        </div>
-        <div class="composer-row">
-          <select id="task-model" title="Model for the first selected CLI (auto = per-CLI default)"></select>
-          <button id="btn-send" class="btn primary">Send</button>
-        </div>
-      </section>
-    </div>
+    <fieldset class="log posts-box" id="posts-box" hidden>
+      <legend id="posts-head">posts</legend>
+      <div class="posts-grid"><div id="posts" class="posts"></div><div id="message" class="message"></div></div>
+    </fieldset>
 
-    <div class="col-stack span4">
-      <section class="panel">
-        <div class="tabs">
-          <h2 class="tab active" data-tab="board">Task board</h2>
-          <h2 class="tab" data-tab="tokens">Tokens used</h2>
-        </div>
-        <div id="tab-board">
-        <div class="board">
-          <div class="col" data-status="queued"><h3>⏳ Queued <span class="count" id="c-queued"></span></h3><div id="col-queued" class="col-body"></div></div>
-          <div class="col" data-status="running"><h3>▶ Running <span class="count" id="c-running"></span></h3><div id="col-running" class="col-body"></div></div>
-          <div class="col" data-status="done"><h3>✔ Done <span class="count" id="c-done"></span></h3><div id="col-done" class="col-body"></div></div>
-          <div class="col" data-status="error"><h3>✖ Error <span class="count" id="c-error"></span></h3><div id="col-error" class="col-body"></div></div>
-        </div>
-        </div>
-        <div id="tab-tokens" hidden>
-          <table class="tok-table">
-            <thead><tr><th>task</th><th>role</th><th>model</th><th>status</th><th>input</th><th>output</th><th>cache read</th><th>cache write</th><th>total</th></tr></thead>
-            <tbody id="tok-body"></tbody>
-            <tfoot id="tok-foot"></tfoot>
-          </table>
-        </div>
-      </section>
-    </div>
+    <fieldset class="log">
+      <legend>session log</legend>
+      <div id="log-rows"></div>
+    </fieldset>
 
-    <section class="panel span12">
-      <h2>Swarm roster <span class="hint">(swarm/agents/*.md — click ⚡ model to change it)</span></h2>
-      <div id="roster" class="roster"></div>
-    </section>
+    <fieldset class="log tokens-box">
+      <legend>tokens <span class="dim">· used, cached, by session · member · task</span></legend>
+      <div id="tok-summary" class="tok-summary"></div>
+      <div id="tok-rows"></div>
+    </fieldset>
+
+    <fieldset class="log roster-box">
+      <legend>roster <span class="dim">· click a model to change it</span></legend>
+      <div id="roster"></div>
+    </fieldset>
   </div>
 
+  <footer class="term">
+    <div class="prompt-line">
+      <span class="dim" id="cwd">~</span> <span class="dim">$</span>
+      <span class="c-sonnet">swarm</span>
+      <select id="task-agent" title="role"></select>
+      <span class="dim">--cli</span>
+      <span id="cli-picker" class="cli-picker">
+        <label><input type="checkbox" value="claude" /><span>claude</span></label>
+        <label><input type="checkbox" value="agy" /><span>agy</span></label>
+        <label><input type="checkbox" value="vibe" checked /><span>vibe</span></label>
+        <label><input type="checkbox" value="ollama" /><span>ollama</span></label>
+        <label><input type="checkbox" value="lms" /><span>lms</span></label>
+        <label title="OpenAI-compatible LLM proxy (SWARM_LLM_PROXY)"><input type="checkbox" value="proxy" /><span>proxy</span></label>
+      </span>
+      <span class="dim">--model</span>
+      <select id="task-model"></select>
+      <input id="task-prompt" placeholder="task for the swarm… (Enter to send)" autocomplete="off" />
+      <span class="cursor">▌</span>
+      <button id="btn-send" class="tbtn">send ⏎</button>
+    </div>
+    <div class="status-line" id="status-line"></div>
+  </footer>
+
   <dialog id="session-dialog">
-    <h2>All sessions <span class="hint">(Claude sessions — click one to resume it with claude or agy)</span></h2>
+    <h2>sessions <span class="dim">· Claude Code and Antigravity · click one to resume it</span></h2>
     <div id="session-list" class="session-list"></div>
     <div id="session-run" hidden>
-      <p class="hint" id="session-run-title"></p>
-      <textarea id="session-prompt" rows="2" placeholder="Prompt to run in this session…"></textarea>
-      <div class="composer-row">
+      <p class="dim" id="session-run-title"></p>
+      <textarea id="session-prompt" rows="2" placeholder="prompt to run in this session…"></textarea>
+      <div class="row">
         <select id="session-cli">
           <option value="claude">claude (resume -r)</option>
           <option value="agy">agy (resume -r)</option>
         </select>
-        <button id="btn-session-run" class="btn primary">Run in session</button>
+        <button id="btn-session-run" class="tbtn">run in session</button>
       </div>
     </div>
-    <form method="dialog"><button class="btn">Close</button></form>
+    <form method="dialog"><button class="tbtn">close</button></form>
+  </dialog>
+
+  <dialog id="tasks-dialog">
+    <h2>dispatched tasks <span class="dim">· tokens per task</span></h2>
+    <table class="tok-table">
+      <thead><tr><th>task</th><th>role</th><th>cli · model</th><th>status</th><th>in</th><th>out</th><th>cache r</th><th>cache w</th><th>total</th><th></th></tr></thead>
+      <tbody id="tok-body"></tbody>
+      <tfoot id="tok-foot"></tfoot>
+    </table>
+    <form method="dialog"><button class="tbtn">close</button></form>
   </dialog>
 
   <dialog id="log-dialog">
-    <h2 id="log-title">Task log</h2>
+    <h2 id="log-title">task log</h2>
     <pre id="log-body"></pre>
-    <form method="dialog"><button class="btn">Close</button></form>
+    <form method="dialog"><button class="tbtn">close</button></form>
   </dialog>
 
   <script src="app.js"></script>

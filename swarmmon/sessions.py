@@ -2,6 +2,7 @@
 summarizes each session — model, token usage, current task, last activity."""
 
 import json
+import re
 import os
 import time
 
@@ -11,10 +12,26 @@ ACTIVE_WINDOW_S = 120  # session considered "active" if touched within this wind
 
 
 def decode_project(dirname):
-    # Claude encodes "C:\Programming\Tenders" as "C--Programming-Tenders"
-    if len(dirname) > 2 and dirname[1] == '-':
-        return dirname[0] + ':' + dirname[2:].replace('-', os.sep)
-    return dirname
+    r"""Claude names a project folder after its path with every non-alphanumeric char as '-'
+    ("C:\Programming\swarm-gui" -> "C--Programming-swarm-gui"), so '-' may be a separator, '-', '_' or '.'.
+    Match the words against the real folders on disk; unknown parts fall back to separators.
+    Only a fallback: parse_session_file() prefers the transcript's own cwd."""
+    if not (len(dirname) > 2 and dirname[1] == '-'):
+        return dirname
+    path = dirname[0] + ':' + os.sep
+    words = dirname[2:].lstrip('-').split('-')
+    i = 0
+    while i < len(words):
+        try:
+            names = {re.sub(r'[^A-Za-z0-9]', '-', n).lower(): n for n in os.listdir(path)}
+        except OSError:
+            names = {}
+        for j in range(len(words), i, -1):  # longest match first: "swarm-gui" before "swarm"
+            real = names.get('-'.join(words[i:j]).lower())
+            if real or j - i == 1:
+                path, i = os.path.join(path, real or words[i]), j
+                break
+    return path
 
 
 def _text_of(content):
@@ -93,6 +110,8 @@ def parse_session_file(path):
                     summary['last_event'] = ('assistant: ' + snippet) if snippet else 'assistant'
     except OSError:
         pass
+    if summary['cwd']:
+        summary['project'] = summary['cwd']  # exact path, unlike the decoded folder name
     return summary
 
 
